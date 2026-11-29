@@ -146,7 +146,8 @@ class ExpenseController {
             const byCategory = async (type) => {
                 const [rows] = await pool.query(
                     `SELECT category, COALESCE(SUM(amount),0) as total, COUNT(*) as count
-                     FROM expenses WHERE ${COUNTED} AND type = ? GROUP BY category ORDER BY total DESC`, [type]
+                     FROM expenses WHERE ${COUNTED} AND type = ? AND date >= ? AND date <= ?
+                     GROUP BY category ORDER BY total DESC`, [type, yearStart, t]
                 );
                 return rows.map(r => ({ ...r, total: parseFloat(r.total) }));
             };
