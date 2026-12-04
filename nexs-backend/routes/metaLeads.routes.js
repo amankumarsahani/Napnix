@@ -14,6 +14,27 @@ const { pool } = require('../config/database');
 const { decryptSecret } = require('../services/secretStore');
 
 const INTERNAL_OAUTH_KEY = process.env.INTERNAL_OAUTH_KEY;
+const { auth, isAdmin } = require('../middleware/auth');
+const oauthState = require('../services/oauthState');
+const { ADMIN_SLUG } = require('../services/metaLeadToAdmin');
+
+// GET /api/admin/meta-leads/connect-url — admin JWT, not the internal key, so it
+// is registered BEFORE the internal-key guard below. Returns the Facebook consent
+// URL that connects the Napnix Page (NAPNIX_META_PAGE_ID) to the admin CRM.
+router.get('/connect-url', auth, isAdmin, (req, res) => {
+    const appId = process.env.META_APP_ID || process.env.FACEBOOK_APP_ID;
+    const hasSecret = process.env.META_APP_SECRET || process.env.FACEBOOK_APP_SECRET;
+    if (!appId || !hasSecret || !process.env.NAPNIX_META_PAGE_ID) {
+        return res.status(503).json({ error: 'Meta Lead Ads not configured (META_APP_ID, META_APP_SECRET, NAPNIX_META_PAGE_ID)' });
+    }
+    const adminUrl = (process.env.ADMIN_PANEL_URL || 'https://admin.napnix.in').replace(/\/$/, '');
+    const state = oauthState.sign(
+        { tenant: ADMIN_SLUG, target: 'admin', return_to: `${adminUrl}/leads` },
+        { expiresIn: '10m' }
+    );
+    const apiUrl = (process.env.API_URL || 'https://api.napnix.in').replace(/\/$/, '');
+    res.json({ url: `${apiUrl}/oauth/facebook/leads/admin-start?state=${encodeURIComponent(state)}` });
+});
 
 router.use((req, res, next) => {
     if (!INTERNAL_OAUTH_KEY || req.headers['x-internal-key'] !== INTERNAL_OAUTH_KEY) {

@@ -19,6 +19,7 @@ const router = express.Router();
 const axios = require('axios');
 const { google } = require('googleapis');
 const oauthState = require('../services/oauthState');
+const { ADMIN_SLUG, pickAdminPage } = require('../services/metaLeadToAdmin');
 
 const REDIRECT_URI = process.env.GOOGLE_OAUTH_REDIRECT_URI || `${process.env.API_URL || 'https://api.napnix.in'}/oauth/google/callback`;
 
@@ -357,6 +358,27 @@ router.get('/facebook/leads/start', (req, res) => {
     res.redirect(`https://www.facebook.com/${FB_GRAPH}/dialog/oauth?${params}`);
 });
 
+// GET /oauth/facebook/leads/admin-start?state=<jwt> — state minted by
+// /api/admin/meta-leads/connect-url (admin JWT) to connect the Napnix Page
+// to the admin CRM instead of a tenant.
+router.get('/facebook/leads/admin-start', (req, res) => {
+    const appId = process.env.META_APP_ID || process.env.FACEBOOK_APP_ID;
+    if (!appId) return res.status(503).send('Meta Lead Ads is not configured on this server');
+    const { state } = req.query;
+    if (!state) return res.status(400).send('Missing state');
+    if (rejectBadState(state, res)) return;
+    if (oauthState.decode(state)?.target !== 'admin') return res.status(400).send('Invalid state');
+
+    const params = new URLSearchParams({
+        client_id: appId,
+        redirect_uri: FB_LEADS_REDIRECT_URI,
+        response_type: 'code',
+        scope: FB_LEADS_SCOPES.join(','),
+        state
+    });
+    res.redirect(`https://www.facebook.com/${FB_GRAPH}/dialog/oauth?${params}`);
+});
+
 // GET /oauth/facebook/leads/callback?code=...&state=...
 router.get('/facebook/leads/callback', async (req, res) => {
     const { code, state, error } = req.query;
@@ -368,7 +390,9 @@ router.get('/facebook/leads/callback', async (req, res) => {
     catch { return res.status(400).send('Invalid or expired OAuth state'); }
 
     const { tenant, connectorKey, tenant_api_url, return_to } = payload;
-    const failRedirect = `${return_to || tenant_api_url}?connector_connect=failed`;
+    const isAdmin = payload.target === 'admin';
+    const resultKey = isAdmin ? 'meta_connect' : 'connector_connect';
+    const failRedirect = `${return_to || tenant_api_url}?${resultKey}=failed`;
     if (error || !code) return res.redirect(failRedirect);
 
     const appId = process.env.META_APP_ID || process.env.FACEBOOK_APP_ID;
@@ -393,7 +417,19 @@ router.get('/facebook/leads/callback', async (req, res) => {
             params: { access_token: userToken, fields: 'id,name,access_token', limit: 100 },
             timeout: 15000
         });
-        const pages = pagesRes.data || [];
+        let pages = pagesRes.data || [];
+        if (isAdmin) {
+            // Admin connect: ONLY the Napnix Page. The user may also manage client
+            // Pages (e.g. a tenant's); those must never be re-routed to the admin CRM.
+            const page = pickAdminPage(pages, process.env.NAPNIX_META_PAGE_ID);
+            if (!page) return res.redirect(`${failRedirect}&reason=page_not_found`);
+            const [owned] = await pool.query(
+                `SELECT tenant_slug FROM meta_page_registry WHERE page_id = ? AND tenant_slug <> ?`,
+                [page.id, ADMIN_SLUG]
+            );
+            if (owned.length) return res.redirect(`${failRedirect}&reason=page_owned_by_tenant`);
+            pages = [page];
+        }
         if (!pages.length) return res.redirect(`${failRedirect}&reason=no_pages`);
 
         let registered = 0;
@@ -416,8 +452,10 @@ router.get('/facebook/leads/callback', async (req, res) => {
                        tenant_api_url = VALUES(tenant_api_url),
                        page_token_encrypted = VALUES(page_token_encrypted),
                        status = 'active'`,
-                    [page.id, page.name || null, tenant, tenant_api_url, encryptSecret(page.access_token)]
+                    [page.id, page.name || null, tenant, tenant_api_url || '', encryptSecret(page.access_token)]
                 );
+
+                if (isAdmin) { registered++; continue; }
 
                 // 6. create the tenant-visible connection record in its own hub
                 await axios.post(
@@ -433,7 +471,7 @@ router.get('/facebook/leads/callback', async (req, res) => {
         }
 
         if (!registered) return res.redirect(`${failRedirect}&reason=subscribe_failed`);
-        res.redirect(`${return_to || tenant_api_url}?connector_connect=success`);
+        res.redirect(`${return_to || tenant_api_url}?${resultKey}=success`);
     } catch (err) {
         console.error('[oauth] Facebook Lead Ads callback failed:', err.response?.data || err.message);
         res.redirect(failRedirect);

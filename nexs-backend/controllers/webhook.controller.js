@@ -15,6 +15,7 @@ const { pool } = require('../config/database');
 const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const axios = require('axios');
+const { ADMIN_SLUG, saveAdminMetaLead } = require('../services/metaLeadToAdmin');
 
 class WebhookController {
     /**
@@ -846,7 +847,7 @@ class WebhookController {
                     let lead;
                     try {
                         const { data } = await axios.get(`https://graph.facebook.com/v21.0/${leadgenId}`, {
-                            params: { access_token: pageToken, fields: 'field_data,form_id,ad_id,campaign_name,created_time' },
+                            params: { access_token: pageToken, fields: 'field_data,form_id,ad_id,ad_name,campaign_name,platform,created_time' },
                             timeout: 10000
                         });
                         lead = data;
@@ -859,6 +860,21 @@ class WebhookController {
                     const fields = {};
                     for (const f of lead.field_data || []) {
                         fields[f.name] = Array.isArray(f.values) ? f.values[0] : f.values;
+                    }
+
+                    // Napnix's own Page → master leads table, not a tenant.
+                    if (reg.tenant_slug === ADMIN_SLUG) {
+                        try {
+                            const result = await saveAdminMetaLead({ fields, lead: { ...lead, id: leadgenId } });
+                            console.log(`[Webhook] Meta Leads: admin lead ${result.action}`, result.id || '');
+                            await pool.query(
+                                `UPDATE meta_page_registry SET last_lead_at = NOW() WHERE page_id = ?`,
+                                [String(pageId)]
+                            );
+                        } catch (err) {
+                            console.error(`[Webhook] Meta Leads: admin save failed for ${leadgenId}:`, err.message);
+                        }
+                        continue;
                     }
 
                     try {

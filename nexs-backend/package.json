@@ -7,7 +7,8 @@
         "start": "node server.js",
         "dev": "nodemon server.js",
         "db:init": "node database/setup.js",
-        "migrate": "node database/migrate.js"
+        "migrate": "node database/migrate.js",
+        "test": "node --test \"tests/**/*.test.js\""
     },
     "keywords": [
         "express",
