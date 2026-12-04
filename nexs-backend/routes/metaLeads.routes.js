@@ -52,8 +52,9 @@ router.post('/unregister', async (req, res) => {
 
     try {
         const [rows] = await pool.query(
-            `SELECT page_token_encrypted FROM meta_page_registry WHERE page_id = ?`,
-            [String(pageId)]
+            // the admin CRM's Page is never disconnected by a tenant call
+            `SELECT page_token_encrypted FROM meta_page_registry WHERE page_id = ? AND tenant_slug <> ?`,
+            [String(pageId), ADMIN_SLUG]
         );
 
         if (rows.length) {
@@ -67,8 +68,8 @@ router.post('/unregister', async (req, res) => {
         }
 
         await pool.query(
-            `UPDATE meta_page_registry SET status = 'revoked' WHERE page_id = ?`,
-            [String(pageId)]
+            `UPDATE meta_page_registry SET status = 'revoked' WHERE page_id = ? AND tenant_slug <> ?`,
+            [String(pageId), ADMIN_SLUG]
         );
         res.json({ success: true });
     } catch (err) {

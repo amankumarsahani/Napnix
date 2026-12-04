@@ -424,7 +424,7 @@ router.get('/facebook/leads/callback', async (req, res) => {
             const page = pickAdminPage(pages, process.env.NAPNIX_META_PAGE_ID);
             if (!page) return res.redirect(`${failRedirect}&reason=page_not_found`);
             const [owned] = await pool.query(
-                `SELECT tenant_slug FROM meta_page_registry WHERE page_id = ? AND tenant_slug <> ?`,
+                `SELECT tenant_slug FROM meta_page_registry WHERE page_id = ? AND tenant_slug <> ? AND status = 'active'`,
                 [page.id, ADMIN_SLUG]
             );
             if (owned.length) return res.redirect(`${failRedirect}&reason=page_owned_by_tenant`);
@@ -433,6 +433,18 @@ router.get('/facebook/leads/callback', async (req, res) => {
         if (!pages.length) return res.redirect(`${failRedirect}&reason=no_pages`);
 
         let registered = 0;
+        // Tenant connect must never take over the admin CRM's Page (the consenting
+        // user may manage the Napnix Page too): skip it and any Page held by the admin.
+        if (!isAdmin) {
+            const [adminRows] = await pool.query(
+                `SELECT page_id FROM meta_page_registry WHERE tenant_slug = ? AND status = 'active'`,
+                [ADMIN_SLUG]
+            );
+            const adminPageIds = new Set([process.env.NAPNIX_META_PAGE_ID, ...adminRows.map(r => r.page_id)].filter(Boolean).map(String));
+            pages = pages.filter(p => !adminPageIds.has(String(p.id)));
+            if (!pages.length) return res.redirect(`${failRedirect}&reason=no_pages`);
+        }
+
         for (const page of pages) {
             try {
                 // 4. subscribe OUR app to this page's leadgen webhook field

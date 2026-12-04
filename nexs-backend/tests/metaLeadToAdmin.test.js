@@ -7,16 +7,16 @@ const lead = {
     campaign_name: 'NapCRM B2B', ad_name: 'Reel 01', platform: 'ig'
 };
 const fields = {
-    full_name: 'Pooja Gurjar', email: 'p@x.com', phone_number: '+919971202395',
+    full_name: 'Test Lead', email: 'test@example.com', phone_number: '+910000000000', company_name: 'Acme Test',
     'when_are_you_looking?': 'immediately'
 };
 
-function fakeDeps({ existing = [], triggerFails = false } = {}) {
+function fakeDeps({ existing = [], seenLeadgen = [], triggerFails = false } = {}) {
     const calls = { queries: [], created: [], triggered: [] };
     return {
         calls,
         deps: {
-            pool: { query: async (sql, params) => { calls.queries.push({ sql, params }); return sql.startsWith('SELECT') ? [existing] : [{}]; } },
+            pool: { query: async (sql, params) => { calls.queries.push({ sql, params }); if (sql.includes('notes LIKE')) return [seenLeadgen]; return sql.startsWith('SELECT') ? [existing] : [{}]; } },
             LeadModel: { create: async (d) => { calls.created.push(d); return 42; }, findById: async (id) => ({ id, ...calls.created[0] }) },
             AssignmentService: { getNextAssignee: async () => 7 },
             workflowEngine: { trigger: async (...a) => { calls.triggered.push(a); if (triggerFails) throw new Error('smtp down'); } }
@@ -26,13 +26,15 @@ function fakeDeps({ existing = [], triggerFails = false } = {}) {
 
 test('buildAdminLead maps contact fields and puts the rest in notes', () => {
     const out = buildAdminLead(fields, lead);
-    assert.equal(out.contactName, 'Pooja Gurjar');
-    assert.equal(out.email, 'p@x.com');
-    assert.equal(out.phone, '+919971202395');
+    assert.equal(out.contactName, 'Test Lead');
+    assert.equal(out.email, 'test@example.com');
+    assert.equal(out.company, 'Acme Test');
+    assert.equal(out.phone, '+910000000000');
     for (const s of ['immediately', 'NapCRM B2B', 'Reel 01', 'ig', '2026-12-04T10:00:00+0000', '123']) {
         assert.ok(out.notes.includes(s), `notes missing ${s}`);
     }
-    assert.ok(!out.notes.includes('p@x.com'));
+    assert.ok(!out.notes.includes('test@example.com'));
+    assert.ok(!out.notes.includes('Acme Test'));
 });
 
 test('contact name falls back to email, then phone; none -> null', () => {
@@ -79,4 +81,12 @@ test('pickAdminPage returns only the configured page', () => {
     assert.deepEqual(pickAdminPage(pages, '2'), { id: '2', name: 'Napnix' });
     assert.equal(pickAdminPage(pages, '3'), null);
     assert.equal(pickAdminPage(pages, undefined), null);
+});
+
+test('same Meta lead id delivered again is skipped (even with name only)', async () => {
+    const { calls, deps } = fakeDeps({ seenLeadgen: [{ id: 5 }] });
+    const res = await saveAdminMetaLead({ fields: { full_name: 'Only Name' }, lead }, deps);
+    assert.deepEqual(res, { action: 'skipped', id: 5 });
+    assert.equal(calls.created.length, 0);
+    assert.ok(!calls.queries.some(q => q.sql.startsWith('UPDATE')));
 });

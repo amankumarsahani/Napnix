@@ -7,7 +7,7 @@
  */
 
 const ADMIN_SLUG = 'napnix-admin';
-const CONTACT_FIELDS = ['full_name', 'first_name', 'last_name', 'email', 'phone_number'];
+const CONTACT_FIELDS = ['full_name', 'first_name', 'last_name', 'email', 'phone_number', 'company_name'];
 
 function buildAdminLead(fields = {}, lead = {}) {
     const name = fields.full_name
@@ -28,7 +28,7 @@ function buildAdminLead(fields = {}, lead = {}) {
         lead.id && `Lead id: ${lead.id}`
     ].filter(Boolean);
 
-    return { contactName, email, phone, notes: [...meta, ...answers].join('\n') };
+    return { contactName, email, phone, company: fields.company_name || null, notes: [...meta, ...answers].join('\n') };
 }
 
 async function saveAdminMetaLead({ fields, lead }, deps = defaultDeps()) {
@@ -39,7 +39,17 @@ async function saveAdminMetaLead({ fields, lead }, deps = defaultDeps()) {
         return { action: 'skipped' };
     }
 
-    // Same person (or Meta re-delivering the same lead): add a note, don't duplicate.
+    // Meta re-delivering the same lead: already recorded, do nothing.
+    if (lead && lead.id) {
+        const [seen] = await pool.query(
+            // whole id only: the id ends its line or the notes
+            'SELECT id FROM leads WHERE notes LIKE ? OR notes LIKE ? LIMIT 1',
+            [`%Lead id: ${lead.id}\n%`, `%Lead id: ${lead.id}`]
+        );
+        if (seen.length) return { action: 'skipped', id: seen[0].id };
+    }
+
+    // Same person again (new submission): add a note, don't duplicate.
     const [existing] = await pool.query(
         'SELECT id FROM leads WHERE (email IS NOT NULL AND email = ?) OR (phone IS NOT NULL AND phone = ?) LIMIT 1',
         [data.email, data.phone]

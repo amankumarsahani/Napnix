@@ -873,6 +873,12 @@ class WebhookController {
                             );
                         } catch (err) {
                             console.error(`[Webhook] Meta Leads: admin save failed for ${leadgenId}:`, err.message);
+                            // Meta won't retry (we already sent 200): tell a human so the lead isn't lost.
+                            require('../services/email.service').sendEmail({
+                                to: process.env.NAPNIX_ADMIN_EMAIL || 'admin@napnix.in',
+                                subject: `Meta lead not saved to CRM (${leadgenId})`,
+                                text: `A Meta lead-form lead could not be saved to admin Leads.\nError: ${err.message}\nLead id: ${leadgenId}\nFields:\n${JSON.stringify(fields, null, 2)}\nIt is still in the Google Sheet; add it by hand.`
+                            }).catch(e => console.error('[Webhook] Meta Leads: failure alert email failed:', e.message));
                         }
                         continue;
                     }
