@@ -7,6 +7,7 @@
  */
 
 const ADMIN_SLUG = 'napnix-admin';
+const PHONE_MAX = 20; // leads.phone is VARCHAR(20)
 const CONTACT_FIELDS = ['full_name', 'first_name', 'last_name', 'email', 'phone_number', 'company_name'];
 
 function buildAdminLead(fields = {}, lead = {}) {
@@ -14,13 +15,15 @@ function buildAdminLead(fields = {}, lead = {}) {
         || [fields.first_name, fields.last_name].filter(Boolean).join(' ')
         || null;
     const email = fields.email || null;
-    const phone = fields.phone_number || null;
-    const contactName = name || email || phone;
+    const rawPhone = fields.phone_number || null;
+    const phone = rawPhone && rawPhone.length <= PHONE_MAX ? rawPhone : null;
+    const contactName = name || email || rawPhone;
     if (!contactName) return null;
 
     const answers = Object.entries(fields)
         .filter(([k]) => !CONTACT_FIELDS.includes(k))
         .map(([k, v]) => `${k}: ${v}`);
+    if (rawPhone && !phone) answers.push(`phone_number: ${rawPhone}`);
     const meta = [
         `Meta lead ${lead.created_time || ''} (${lead.platform || 'unknown'})`,
         lead.campaign_name && `Campaign: ${lead.campaign_name}`,

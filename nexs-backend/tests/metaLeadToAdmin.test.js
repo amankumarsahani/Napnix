@@ -90,3 +90,11 @@ test('same Meta lead id delivered again is skipped (even with name only)', async
     assert.equal(calls.created.length, 0);
     assert.ok(!calls.queries.some(q => q.sql.startsWith('UPDATE')));
 });
+
+test('phone longer than the 20-char column goes to notes, not the phone column', () => {
+    const long = '<test lead: dummy data for phone_number>';
+    const out = buildAdminLead({ full_name: 'Test Lead', phone_number: long }, {});
+    assert.equal(out.phone, null);
+    assert.ok(out.notes.includes(long));
+    assert.equal(buildAdminLead({ full_name: 'T', phone_number: '+919810042538' }, {}).phone, '+919810042538');
+});
