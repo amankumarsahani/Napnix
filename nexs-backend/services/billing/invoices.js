@@ -193,6 +193,7 @@ async function getInvoice(db, id) {
     const [[row]] = await db.query('SELECT * FROM invoices WHERE id = ?', [id]);
     if (!row) throw new BillingError(404, 'Invoice not found');
     num(row, MONEY);
+    row.payment_link_amount = row.payment_link_amount == null ? null : round2(Number(row.payment_link_amount));
     for (const k of DATES) row[k] = ymd(row[k]);
     row.seller = json(row.seller);
     row.bill_to = json(row.bill_to);

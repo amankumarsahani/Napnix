@@ -196,6 +196,10 @@ class RazorpayService {
         return { id: link.id, short_url: link.short_url };
     }
 
+    async cancelPaymentLink(id) {
+        return this.apiRequest(`/payment_links/${encodeURIComponent(id)}/cancel`, 'POST');
+    }
+
     async createHostedPaymentLink({
         planId,
         billingCycle = 'monthly',

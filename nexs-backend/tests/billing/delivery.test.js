@@ -4,6 +4,7 @@ const { skip, getDb, closeDb, resetBilling } = require('./helpers/db');
 const { saveSettings } = require('../../services/billing/settings');
 const inv = require('../../services/billing/invoices');
 const delivery = require('../../services/billing/delivery');
+const rc = require('../../services/billing/receipts');
 
 test.after(closeDb);
 
@@ -29,10 +30,18 @@ async function setup({ email = 'asha@x.in', overdue = 0, rate = 7000 } = {}) {
 }
 
 function fakes(db, o = {}) {
-    const calls = { rz: [], pdf: [], mail: [] };
+    const calls = { rz: [], cancel: [], pdf: [], mail: [] };
     const deps = {
         pool: db,
-        razorpay: { createAmountPaymentLink: async (a) => { calls.rz.push(a); if (o.rzFail) throw new Error('rz down'); return { id: 'plink_1', short_url: 'https://rzp.io/i/abc' }; } },
+        razorpay: {
+            createAmountPaymentLink: async (a) => {
+                calls.rz.push(a);
+                if (o.rzFail) throw new Error('rz down');
+                const n = calls.rz.length;
+                return { id: `plink_${n}`, short_url: n === 1 ? 'https://rzp.io/i/abc' : `https://rzp.io/i/abc${n}` };
+            },
+            cancelPaymentLink: async (id) => { calls.cancel.push(id); if (o.cancelFail) throw new Error('cancel refused'); },
+        },
         pdf: { generateFromHtml: async (h) => { calls.pdf.push(h); return Buffer.from('%PDF'); } },
         email: { sendEmail: async (m) => { calls.mail.push(m); if (o.mailFail && calls.mail.length <= o.mailFail) throw new Error('smtp down'); return {}; } },
     };
@@ -108,6 +117,41 @@ test('ensurePaymentLink reuses an existing link', { skip }, async () => {
     await delivery.ensurePaymentLink(deps, ids[0]);
     assert.strictEqual(await delivery.ensurePaymentLink(deps, ids[0]), 'https://rzp.io/i/abc');
     assert.strictEqual(calls.rz.length, 1);
+});
+
+test('link stores its amount; a changed balance gets a new link and the old one is cancelled', { skip }, async () => {
+    const { db, clientId, ids } = await setup();
+    const { deps, calls } = fakes(db);
+    await delivery.ensurePaymentLink(deps, ids[0]);
+    assert.strictEqual(Number((await row(db, ids[0])).payment_link_amount), 7000);
+    await rc.record(db, { clientId, receivedOn: '2026-01-05', amount: 2000, method: 'upi', reference: 'UTR1',
+        allocations: [{ invoiceId: ids[0], amount: 2000 }] }, 1);
+    assert.strictEqual(await delivery.ensurePaymentLink(deps, ids[0]), 'https://rzp.io/i/abc2');
+    assert.strictEqual(calls.rz[1].amount, 5000);
+    assert.deepStrictEqual(calls.cancel, ['plink_1']);
+    const i = await row(db, ids[0]);
+    assert.deepStrictEqual([i.payment_link_id, Number(i.payment_link_amount)], ['plink_2', 5000]);
+    // same balance again: reused, nothing new
+    await delivery.ensurePaymentLink(deps, ids[0]);
+    assert.deepStrictEqual([calls.rz.length, calls.cancel.length], [2, 1]);
+    // a credit note on an issued (not partly paid) invoice also changes the balance
+    const other = await setup();
+    const f = fakes(other.db);
+    await delivery.ensurePaymentLink(f.deps, other.ids[0]);
+    await inv.createCreditNote(other.db, other.ids[0], { date: '2026-01-06', amount: 1000, reason: 'discount' }, 1);
+    await delivery.ensurePaymentLink(f.deps, other.ids[0]);
+    assert.deepStrictEqual([f.calls.rz.length, f.calls.rz[1].amount], [2, 6000]);
+});
+
+test('old link without a stored amount is replaced; a failed cancel is only logged', { skip }, async (t) => {
+    const { db, ids } = await setup();
+    const warn = t.mock.method(console, 'warn', () => {});
+    await db.query("UPDATE invoices SET payment_link_id='plink_old', payment_link_url='https://rzp.io/i/old' WHERE id=?", [ids[0]]);
+    const { deps, calls } = fakes(db, { cancelFail: true });
+    assert.strictEqual(await delivery.ensurePaymentLink(deps, ids[0]), 'https://rzp.io/i/abc');
+    assert.deepStrictEqual(calls.cancel, ['plink_old']);
+    assert.ok(warn.mock.callCount() >= 1);
+    assert.strictEqual(Number((await row(db, ids[0])).payment_link_amount), 7000);
 });
 
 test('sendReminder: 2 overdue invoices, one email listing both', { skip }, async () => {

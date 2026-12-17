@@ -23,17 +23,23 @@ async function loadSendable(deps, id) {
     return invoice;
 }
 
+// Reuse the link only while it is for exactly the current balance, else a payment could overcharge.
 async function linkFor(deps, invoice) {
-    // shortcut: an existing link is reused unless the invoice is partially paid (the amount may have changed); no amount is stored with the link.
-    if (invoice.payment_link_url && invoice.status !== 'partially_paid') return invoice.payment_link_url;
+    if (invoice.payment_link_url && invoice.payment_link_amount === invoice.balance) return invoice.payment_link_url;
+    const oldId = invoice.payment_link_id;
     const link = await deps.razorpay.createAmountPaymentLink({
         amount: invoice.balance,
         description: `Invoice ${invoice.number}`,
         customer: { name: invoice.bill_to?.name, email: invoice.bill_to?.email, contact: invoice.bill_to?.phone },
         notes: { invoice_id: invoice.id, client_id: invoice.client_id, tenant_id: invoice.tenant_id, source: 'billing_invoice' },
     });
-    await deps.pool.query('UPDATE invoices SET payment_link_id=?, payment_link_url=? WHERE id=?', [link.id, link.short_url, invoice.id]);
-    invoice.payment_link_url = link.short_url;
+    await deps.pool.query('UPDATE invoices SET payment_link_id=?, payment_link_url=?, payment_link_amount=? WHERE id=?',
+        [link.id, link.short_url, invoice.balance, invoice.id]);
+    Object.assign(invoice, { payment_link_id: link.id, payment_link_url: link.short_url, payment_link_amount: invoice.balance });
+    if (oldId && oldId !== link.id) {
+        // best effort: the new link already works, an old one left open is only a nuisance
+        try { await deps.razorpay.cancelPaymentLink(oldId); } catch (e) { console.warn(`[billing] cancel payment link ${oldId} failed:`, e.message); }
+    }
     return link.short_url;
 }
 
