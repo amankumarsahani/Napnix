@@ -40,13 +40,13 @@ async function issued(db, clientId, dueDate, { pay = false } = {}) {
 test('AC3: due charge gives one draft, advances the date, second run gives none', { skip }, async () => {
     const { db, clientId, deps } = await setup();
     const cid = await charge(db, clientId);
-    assert.deepStrictEqual(await runOnce(deps), { drafts: 1, reminders: 0 });
+    assert.deepStrictEqual(await runOnce(deps), { drafts: 1, reminders: 0, failed: 0 });
     const [[d]] = await db.query('SELECT * FROM invoices WHERE recurring_charge_id=?', [cid]);
     const g = await inv.getInvoice(db, d.id);
     assert.deepStrictEqual([g.status, g.period_start, g.period_end], ['draft', '2026-12-17', '2027-01-16']);
     const [[c]] = await db.query("SELECT DATE_FORMAT(next_invoice_date,'%Y-%m-%d') n FROM recurring_charges WHERE id=?", [cid]);
     assert.strictEqual(c.n, '2027-01-17');
-    assert.deepStrictEqual(await runOnce(deps), { drafts: 0, reminders: 0 });
+    assert.deepStrictEqual(await runOnce(deps), { drafts: 0, reminders: 0, failed: 0 });
 });
 
 test('inactive and future charges make no draft', { skip }, async () => {
@@ -81,7 +81,8 @@ test('one failing charge is logged and does not stop the others', { skip }, asyn
     await charge(db, 99999); // client missing -> createDraft throws
     await db.query('SET FOREIGN_KEY_CHECKS=1');
     const ok = await charge(db, clientId);
-    assert.strictEqual((await runOnce(deps)).drafts, 1);
+    const r = await runOnce(deps);
+    assert.deepStrictEqual([r.drafts, r.failed], [1, 1]);
     assert.ok(errs.mock.callCount() >= 1);
     const [[n]] = await db.query('SELECT COUNT(*) n FROM invoices WHERE recurring_charge_id=?', [ok]);
     assert.strictEqual(n.n, 1);
@@ -91,7 +92,7 @@ test('AC19: overdue 3 days gets one reminder, second run none, paid none', { ski
     const { db, clientId, deps, sent } = await setup();
     const id = await issued(db, clientId, '2026-12-14');
     await issued(db, clientId, '2026-12-14', { pay: true });
-    assert.deepStrictEqual(await runOnce(deps), { drafts: 0, reminders: 1 });
+    assert.deepStrictEqual(await runOnce(deps), { drafts: 0, reminders: 1, failed: 0 });
     assert.deepStrictEqual(sent, [clientId]);
     const [[i]] = await db.query('SELECT reminder_sent_at FROM invoices WHERE id=?', [id]);
     assert.ok(i.reminder_sent_at);
@@ -107,4 +108,28 @@ test('not yet 3 days late, paid only, or auto_reminder off: no reminder', { skip
     await issued(b.db, b.clientId, '2026-12-01');
     assert.strictEqual((await runOnce(b.deps)).reminders, 0);
     assert.deepStrictEqual(b.sent, []);
+});
+
+test('reminder failures are counted as failed', { skip }, async (t) => {
+    const { db, clientId, deps } = await setup();
+    t.mock.method(console, 'error', () => {});
+    await issued(db, clientId, '2026-12-01');
+    deps.delivery = { sendReminder: async () => ({ sent: false, invoices: 1, error: 'Customer has no email' }) };
+    assert.deepStrictEqual(await runOnce(deps), { drafts: 0, reminders: 0, failed: 1 });
+    deps.delivery = { sendReminder: async () => { throw new Error('boom'); } };
+    assert.strictEqual((await runOnce(deps)).failed, 1);
+});
+
+test('charge and payment lock client first: no deadlock with the gateway order', { skip }, async () => {
+    const { db, clientId, deps } = await setup();
+    const cid = await charge(db, clientId);
+    const gw = await db.getConnection();
+    await gw.beginTransaction();
+    await gw.query('SELECT id FROM clients WHERE id=? FOR UPDATE', [clientId]);
+    const run = runOnce(deps); // must wait on the client lock, not hold the charge lock
+    await new Promise((r) => setTimeout(r, 300));
+    await gw.query('SELECT id FROM recurring_charges WHERE id=? FOR UPDATE', [cid]);
+    await gw.commit();
+    gw.release();
+    assert.strictEqual((await run).failed, 0);
 });

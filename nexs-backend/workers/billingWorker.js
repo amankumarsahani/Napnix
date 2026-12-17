@@ -15,13 +15,16 @@ const ymd = (v) => (typeof v === 'string' ? v.slice(0, 10) : `${v.getFullYear()}
 
 async function draftDueCharges({ pool, today }) {
     const day = today();
-    const [due] = await pool.query('SELECT id FROM recurring_charges WHERE active = 1 AND next_invoice_date <= ?', [day]);
+    const [due] = await pool.query('SELECT id, client_id FROM recurring_charges WHERE active = 1 AND next_invoice_date <= ?', [day]);
     let drafts = 0;
-    for (const { id } of due) {
+    let failed = 0;
+    for (const { id, client_id } of due) {
         try {
             drafts += await withTx(pool, async (conn) => {
+                // lock order client -> charge -> invoice, same as gateway.payTenant and receipts.recordIn
+                await conn.query('SELECT id FROM clients WHERE id = ? FOR UPDATE', [client_id]);
                 const [[c]] = await conn.query('SELECT * FROM recurring_charges WHERE id = ? FOR UPDATE', [id]);
-                if (!c || !c.active || ymd(c.next_invoice_date) > day) return 0;
+                if (!c || c.client_id !== client_id || !c.active || ymd(c.next_invoice_date) > day) return 0;
                 const draftId = await createDraftFromCharge(conn, c, day);
                 // advance even when the period was already drafted, so the worker never loops;
                 // a charge several cycles behind catches up one period per run
@@ -30,37 +33,47 @@ async function draftDueCharges({ pool, today }) {
                 return draftId ? 1 : 0;
             });
         } catch (e) {
+            failed++;
             console.error(`[BillingWorker] charge ${id} failed:`, e.message);
         }
     }
-    return drafts;
+    return { drafts, failed };
 }
 
 async function sendReminders({ pool, today, delivery }) {
-    if (!(await loadSettings(pool)).auto_reminder) return 0;
+    if (!(await loadSettings(pool)).auto_reminder) return { reminders: 0, failed: 0 };
     const cutoff = addDays(today(), -REMINDER_AFTER_DAYS);
     const [rows] = await pool.query(
         `SELECT DISTINCT client_id FROM invoices
          WHERE status IN ('issued','partially_paid') AND balance > 0 AND reminder_sent_at IS NULL AND due_date <= ?`, [cutoff]);
     let reminders = 0;
+    let failed = 0;
     for (const { client_id } of rows) {
         try {
             const r = await delivery.sendReminder({ pool }, client_id);
             if (r.sent) reminders++;
-            else if (r.error) console.error(`[BillingWorker] reminder for client ${client_id}: ${r.error}`);
+            else if (r.error) {
+                failed++;
+                console.error(`[BillingWorker] reminder for client ${client_id}: ${r.error}`);
+            }
         } catch (e) {
+            failed++;
             console.error(`[BillingWorker] reminder for client ${client_id} failed:`, e.message);
         }
     }
-    return reminders;
+    return { reminders, failed };
 }
 
 async function runOnce(deps) {
-    return { drafts: await draftDueCharges(deps), reminders: await sendReminders(deps) };
+    const d = await draftDueCharges(deps);
+    const r = await sendReminders(deps);
+    return { drafts: d.drafts, reminders: r.reminders, failed: d.failed + r.failed };
 }
 
 let isRunning = false;
 let lastRunDateKey = null;
+let retryAfter = 0;
+const RETRY_MS = 15 * 60 * 1000;
 
 function start(intervalMs = 60000) {
     const { pool } = require('../config/database');
@@ -69,11 +82,13 @@ function start(intervalMs = 60000) {
     const deps = { pool, today, delivery: { sendReminder: (_d, clientId) => delivery.sendReminder(delivery.defaultDeps(), clientId) } };
     const tick = async () => {
         const key = today();
-        if (isRunning || lastRunDateKey === key) return;
+        if (isRunning || lastRunDateKey === key || Date.now() < retryAfter) return;
         isRunning = true;
         try {
             const r = await runOnce(deps);
-            lastRunDateKey = key;
+            // a failure waits 15 min, not a whole day and not a log line every minute
+            if (r.failed === 0) lastRunDateKey = key;
+            else retryAfter = Date.now() + RETRY_MS;
             if (r.drafts || r.reminders) console.log(`[BillingWorker] drafts=${r.drafts} reminders=${r.reminders}`);
         } catch (e) {
             console.error('[BillingWorker] Tick failed:', e.message);
