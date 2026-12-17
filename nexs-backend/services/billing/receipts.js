@@ -16,6 +16,11 @@ const ymd = (v) => (v == null ? null : typeof v === 'string' ? v.slice(0, 10)
 const isDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s)
     && new Date(`${s}T00:00:00Z`).toISOString().slice(0, 10) === s;
 
+const json = (v) => (typeof v === 'string' ? JSON.parse(v) : v);
+const audit = (conn, expenseId, userId, before, after) => conn.query(
+    "INSERT INTO expense_audit_log (expense_id, action, user_id, snapshot) VALUES (?, 'update', ?, ?)",
+    [expenseId, userId ?? null, JSON.stringify({ before, after })]);
+
 async function getReceipt(db, id) {
     const [[row]] = await db.query('SELECT * FROM receipts WHERE id = ?', [id]);
     if (!row) throw new BillingError(404, 'Receipt not found');
@@ -108,6 +113,9 @@ async function recordIn(conn, input, userId) {
         [[legacy]] = await conn.query('SELECT * FROM expenses WHERE id = ? FOR UPDATE', [input.legacyExpenseId]);
         if (!legacy || legacy.deleted_at || legacy.type !== 'deposit') throw new BillingError(404, 'Deposit not found');
         if (legacy.source_type) throw new BillingError(409, 'Deposit is already linked');
+        if (legacy.client_id != null && legacy.client_id !== client.id) {
+            throw new BillingError(400, 'Deposit belongs to another customer', 'client_id');
+        }
         if (round2(Number(legacy.amount)) !== amount) throw new BillingError(400, 'Amount must match the deposit', 'amount');
     }
 
@@ -135,6 +143,9 @@ async function recordIn(conn, input, userId) {
 
     if (legacy) {
         await conn.query("UPDATE expenses SET source_type='receipt', source_id=?, client_id=? WHERE id=?", [id, client.id, legacy.id]);
+        // The trail also tells voidReceipt which client_id to put back.
+        await audit(conn, legacy.id, userId, { client_id: legacy.client_id, source_type: null, source_id: null },
+            { client_id: client.id, source_type: 'receipt', source_id: id });
     } else {
         await conn.query(
             `INSERT INTO expenses (type, date, amount, category, description, vendor, payment_method, account, status,
@@ -180,8 +191,17 @@ const voidReceipt = (db, id, userId) => withTx(db, async (conn) => {
     await conn.query('UPDATE receipts SET voided_at=NOW() WHERE id=?', [id]);
     if (row.is_legacy) {
         // The old deposit was real money entered before billing: unlink it, never delete it.
-        await conn.query(
-            "UPDATE expenses SET source_type=NULL, source_id=NULL, client_id=NULL WHERE source_type='receipt' AND source_id=? AND type='deposit'", [id]);
+        const [[dep]] = await conn.query(
+            "SELECT id, client_id FROM expenses WHERE source_type='receipt' AND source_id=? AND type='deposit' FOR UPDATE", [id]);
+        if (dep) {
+            const [[link]] = await conn.query(
+                `SELECT snapshot FROM expense_audit_log WHERE expense_id=? AND action='update'
+                 AND JSON_EXTRACT(snapshot, '$.after.source_id') = ? ORDER BY id DESC LIMIT 1`, [dep.id, id]);
+            const before = link ? json(link.snapshot).before.client_id : dep.client_id;
+            await conn.query('UPDATE expenses SET source_type=NULL, source_id=NULL, client_id=? WHERE id=?', [before, dep.id]);
+            await audit(conn, dep.id, userId, { client_id: dep.client_id, source_type: 'receipt', source_id: id },
+                { client_id: before, source_type: null, source_id: null });
+        }
     }
     await conn.query(
         "UPDATE expenses SET deleted_at=NOW(), deleted_by=? WHERE source_type='receipt' AND source_id=? AND deleted_at IS NULL",

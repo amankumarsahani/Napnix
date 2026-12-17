@@ -166,3 +166,42 @@ test('legacy receipt links the old deposit and adds no credit', { skip }, async 
     const [[back]] = await db.query('SELECT * FROM expenses WHERE id=?', [e.insertId]);
     assert.deepStrictEqual([back.source_type, back.source_id, back.client_id, back.deleted_at], [null, null, null, null]);
 });
+
+test('concurrent allocateCredit cannot spend the same credit twice', { skip }, async () => {
+    const { db, clientId } = await setup();
+    const a = await issued(db, clientId);
+    const r = await pay(db, clientId, 5000, [{ invoiceId: a, amount: 3000 }]);
+    const b = await issued(db, clientId, 1500);
+    const c = await issued(db, clientId, 1500);
+    const out = await Promise.allSettled([b, c].map((invoiceId) =>
+        rc.allocateCredit(db, { receiptId: r.id, invoiceId, amount: 1500 })));
+    assert.deepStrictEqual(out.map((o) => o.status).sort(), ['fulfilled', 'rejected']);
+    assert.strictEqual(out.find((o) => o.status === 'rejected').reason.status, 400);
+    assert.strictEqual(await creditOf(db, clientId), 500);
+});
+
+test('concurrent payments cannot overpay one invoice', { skip }, async () => {
+    const { db, clientId } = await setup();
+    const a = await issued(db, clientId);
+    const out = await Promise.allSettled([1, 2].map(() => pay(db, clientId, 2000, [{ invoiceId: a, amount: 2000 }])));
+    assert.deepStrictEqual(out.map((o) => o.status).sort(), ['fulfilled', 'rejected']);
+    assert.strictEqual(out.find((o) => o.status === 'rejected').reason.status, 400);
+    assert.strictEqual((await inv.getInvoice(db, a)).balance, 1000);
+    assert.strictEqual(await creditOf(db, clientId), 0);
+});
+
+test('legacy deposit of another customer is 400; same customer keeps client_id after void', { skip }, async () => {
+    const { db, clientId } = await setup();
+    const [o] = await db.query("INSERT INTO clients (name) VALUES ('Other')");
+    const dep = async (cid) => (await db.query(
+        "INSERT INTO expenses (type, date, amount, category, payment_method, account, status, client_id) VALUES ('deposit','2026-05-01',900,'Client Payment','upi','upi','approved',?)",
+        [cid]))[0].insertId;
+    const other = await dep(o.insertId);
+    await assert.rejects(pay(db, clientId, 900, [], { isLegacy: true, legacyExpenseId: other }),
+        (e) => e.status === 400 && e.field === 'client_id');
+    const own = await dep(clientId);
+    const r = await pay(db, clientId, 900, [], { isLegacy: true, legacyExpenseId: own });
+    await rc.voidReceipt(db, r.id, 1);
+    const [[back]] = await db.query('SELECT source_type, source_id, client_id, deleted_at FROM expenses WHERE id=?', [own]);
+    assert.deepStrictEqual([back.source_type, back.source_id, back.client_id, back.deleted_at], [null, null, clientId, null]);
+});

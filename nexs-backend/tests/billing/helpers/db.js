@@ -12,7 +12,7 @@ const SEED = {
     billing_default_tax_rate: '18', billing_auto_reminder: '1',
 };
 const TABLES = ['receipt_allocations', 'receipts', 'credit_notes', 'invoice_items', 'invoices',
-    'recurring_charges', 'billing_series', 'expenses', 'clients', 'tenants'];
+    'recurring_charges', 'billing_series', 'expense_audit_log', 'expenses', 'clients', 'tenants'];
 
 let pool;
 async function getDb() {
