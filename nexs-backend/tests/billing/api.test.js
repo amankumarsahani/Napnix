@@ -136,6 +136,16 @@ test('AC18: tenant summary gives client, charge, dates, balance, overdue, last r
     } });
     assert.strictEqual(r.status, 201, r.text);
     assert.deepStrictEqual([r.json.timing, r.json.anchor_day, r.json.amount], ['advance', 5, 2500]);
+    const chargeId = r.json.id;
+    // a new date without anchor_day moves the anchor to the new day; an explicit anchor wins
+    r = await call('PATCH', `/api/billing/charges/${chargeId}`, { body: { next_invoice_date: '2027-01-15' } });
+    assert.deepStrictEqual([r.status, r.json.anchor_day], [200, 15], r.text);
+    r = await call('PATCH', `/api/billing/charges/${chargeId}`, { body: { next_invoice_date: '2027-02-28', anchor_day: 31 } });
+    assert.deepStrictEqual([r.status, r.json.anchor_day], [200, 31], r.text);
+    r = await call('PATCH', `/api/billing/charges/${chargeId}`, { body: { description: 'CRM Growth' } });
+    assert.deepStrictEqual([r.status, r.json.anchor_day], [200, 31], r.text);
+    r = await call('PATCH', `/api/billing/charges/${chargeId}`, { body: { next_invoice_date: '2027-01-05' } });
+    assert.deepStrictEqual([r.status, r.json.anchor_day], [200, 5], r.text);
 
     const mk = async (date, due) => {
         const d = await call('POST', '/api/billing/invoices', { body: { client_id: clientId, invoice_date: date, due_date: due,

@@ -89,8 +89,8 @@ function addCycle(date, cycle, anchorDay) {
   return shiftMonths(date, MONTHS[cycle], anchorDay);
 }
 
-function periodFor(date, cycle, timing) {
-  const anchor = parts(date)[2];
+// anchorDay keeps periods contiguous when date was clamped (anchor 31 on 28 Feb).
+function periodFor(date, cycle, timing, anchor = parts(date)[2]) {
   if (timing === 'arrears') return { start: shiftMonths(date, -MONTHS[cycle], anchor), end: addDays(date, -1) };
   return { start: date, end: addDays(addCycle(date, cycle, anchor), -1) };
 }

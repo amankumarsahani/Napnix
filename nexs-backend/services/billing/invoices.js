@@ -211,7 +211,7 @@ async function getInvoice(db, id) {
 // Worker draft for one charge period. The caller advances next_invoice_date.
 async function createDraftFromCharge(db, charge, today) {
     const s = await loadSettings(db);
-    const p = periodFor(ymd(charge.next_invoice_date), charge.cycle, charge.timing);
+    const p = periodFor(ymd(charge.next_invoice_date), charge.cycle, charge.timing, charge.anchor_day);
     // db may be a pool (own tx) or a connection already inside the worker's tx
     const make = db.getConnection ? createDraft : (conn, input, uid) => writeDraft(conn, null, input, uid);
     try {

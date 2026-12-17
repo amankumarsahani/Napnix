@@ -49,6 +49,17 @@ test('AC3: due charge gives one draft, advances the date, second run gives none'
     assert.deepStrictEqual(await runOnce(deps), { drafts: 0, reminders: 0, failed: 0 });
 });
 
+test('draft period follows the charge anchor, not the clamped date', { skip }, async () => {
+    const { db, clientId, deps } = await setup();
+    const [c] = await db.query(
+        `INSERT INTO recurring_charges (client_id, description, revenue_line, amount, cycle, timing, anchor_day, next_invoice_date, active)
+         VALUES (?, 'Ads', 'ads_management', 2500, 'monthly', 'arrears', 31, '2026-11-30', 1)`, [clientId]);
+    await runOnce(deps);
+    const [[d]] = await db.query('SELECT id FROM invoices WHERE recurring_charge_id=?', [c.insertId]);
+    const g = await inv.getInvoice(db, d.id);
+    assert.deepStrictEqual([g.period_start, g.period_end], ['2026-10-31', '2026-11-29']);
+});
+
 test('inactive and future charges make no draft', { skip }, async () => {
     const { db, clientId, deps } = await setup();
     await charge(db, clientId, { active: 0 });

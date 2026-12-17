@@ -88,7 +88,9 @@ function chargeInput(b, cur) {
     if (!description || description.length > 500) throw bad('Description is required, up to 500 characters', 'description');
     const revenueLine = oneOf(pick('revenue_line') ?? 'other', REVENUE_LINES, 'revenue_line');
     const next = date(pick('next_invoice_date'), 'next_invoice_date');
-    const anchorRaw = pick('anchor_day') ?? Number(next.slice(8));
+    // a new date without an anchor moves the anchor to that date's day
+    const anchorRaw = has(b.anchor_day) ? b.anchor_day
+        : cur && b.next_invoice_date === undefined ? cur.anchor_day : Number(next.slice(8));
     const anchor = Number(anchorRaw);
     if (!Number.isInteger(anchor) || anchor < 1 || anchor > 31) throw bad('Anchor day must be 1-31', 'anchor_day');
     return {

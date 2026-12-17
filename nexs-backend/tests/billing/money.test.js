@@ -52,6 +52,14 @@ test('periodFor', () => {
   assert.deepEqual(m.periodFor('2027-02-01', 'monthly', 'advance'), { start: '2027-02-01', end: '2027-02-28' });
   assert.deepEqual(m.periodFor('2027-02-01', 'monthly', 'arrears'), { start: '2027-01-01', end: '2027-01-31' });
 });
+test('periodFor follows the anchor day: 31 Jan, 28 Feb, 31 Mar periods touch, never overlap', () => {
+  for (const timing of ['advance', 'arrears']) {
+    const ps = ['2027-01-31', '2027-02-28', '2027-03-31'].map((d) => m.periodFor(d, 'monthly', timing, 31));
+    for (let i = 1; i < ps.length; i++) assert.equal(ps[i].start, m.addDays(ps[i - 1].end, 1), `${timing} ${i}`);
+  }
+  assert.deepEqual(m.periodFor('2027-02-28', 'monthly', 'arrears', 31), { start: '2027-01-31', end: '2027-02-27' });
+  assert.deepEqual(m.periodFor('2027-02-28', 'monthly', 'advance', 31), { start: '2027-02-28', end: '2027-03-30' });
+});
 test('parseAmount / round2', () => {
   assert.equal(m.parseAmount('1,000'), null);
   assert.equal(m.parseAmount('₹5'), null);
