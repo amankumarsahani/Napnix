@@ -7,7 +7,7 @@ const inv = require('../../services/billing/invoices');
 
 test.after(closeDb);
 
-const SELLER = { legal_name: 'Napnix Pvt Ltd', address: '1 Mall Road, Ludhiana', state: 'Punjab', state_code: '03' };
+const SELLER = { legal_name: 'Napnix Pvt Ltd', address: '1 Mall Road, Ludhiana', state: 'Punjab', state_code: '03', pan: 'AAAPN1234C', bank_details: 'HDFC 0001', upi_id: 'napnix@upi' };
 const line = (o = {}) => ({ description: 'CRM subscription', revenueLine: 'crm_subscription', quantity: 1, rate: 3000, ...o });
 
 async function setup({ settings = SELLER, stateCode = '03' } = {}) {
@@ -62,14 +62,16 @@ test('AC6: deleting a draft leaves the series; issued invoice is frozen', { skip
     await rejects(inv.issue(db, id, 1), 409);
 });
 
-test('settings gate: issue with empty legal_name is 409 with settings_url', { skip }, async () => {
-    const { db, clientId } = await setup({ settings: { ...SELLER, legal_name: '' } });
-    const id = await draft(db, clientId);
-    await assert.rejects(inv.issue(db, id, 1), (e) => {
-        assert.strictEqual(e.status, 409);
-        assert.deepStrictEqual(e.extra, { settings_url: '/billing/settings' });
-        return true;
-    });
+test('settings gate: issue with any required field empty is 409 with settings_url', { skip }, async () => {
+    for (const k of ['legal_name', 'pan', 'bank_details', 'upi_id']) {
+        const { db, clientId } = await setup({ settings: { ...SELLER, [k]: '' } });
+        const id = await draft(db, clientId);
+        await assert.rejects(inv.issue(db, id, 1), (e) => {
+            assert.strictEqual(e.status, 409, k);
+            assert.deepStrictEqual(e.extra, { settings_url: '/billing/settings' });
+            return true;
+        });
+    }
 });
 
 test('AC7: no gstin is a plain invoice with zero tax', { skip }, async () => {

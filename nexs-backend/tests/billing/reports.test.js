@@ -8,7 +8,7 @@ const rep = require('../../services/billing/reports');
 
 test.after(closeDb);
 
-const SELLER = { legal_name: 'Napnix Pvt Ltd', address: '1 Mall Road, Ludhiana', state: 'Punjab', state_code: '03' };
+const SELLER = { legal_name: 'Napnix Pvt Ltd', address: '1 Mall Road, Ludhiana', state: 'Punjab', state_code: '03', pan: 'AAAPN1234C', bank_details: 'HDFC 0001', upi_id: 'napnix@upi' };
 
 async function setup(gstin = null) {
     const db = await getDb();

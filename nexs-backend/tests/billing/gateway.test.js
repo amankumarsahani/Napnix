@@ -7,7 +7,7 @@ const { handleRazorpayPayment } = require('../../services/billing/gateway');
 
 test.after(closeDb);
 
-const SELLER = { legal_name: 'Napnix Pvt Ltd', address: '1 Mall Road, Ludhiana', state: 'Punjab', state_code: '03' };
+const SELLER = { legal_name: 'Napnix Pvt Ltd', address: '1 Mall Road, Ludhiana', state: 'Punjab', state_code: '03', pan: 'AAAPN1234C', bank_details: 'HDFC 0001', upi_id: 'napnix@upi' };
 // 2026-12-12 20:00 UTC is already 2026-12-13 in IST.
 const CREATED = Date.UTC(2026, 11, 12, 20, 0, 0) / 1000;
 

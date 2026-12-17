@@ -97,6 +97,9 @@ async function setupDb() {
     await db.query("UPDATE settings SET setting_value=? WHERE setting_key='billing_address'", ['1 Mall Road']);
     await db.query("UPDATE settings SET setting_value=? WHERE setting_key='billing_state'", ['Punjab']);
     await db.query("UPDATE settings SET setting_value=? WHERE setting_key='billing_state_code'", ['03']);
+    await db.query("UPDATE settings SET setting_value=? WHERE setting_key='billing_pan'", ['AAAPN1234C']);
+    await db.query("UPDATE settings SET setting_value=? WHERE setting_key='billing_bank_details'", ['HDFC 0001']);
+    await db.query("UPDATE settings SET setting_value=? WHERE setting_key='billing_upi_id'", ['napnix@upi']);
     return { db, planId };
 }
 

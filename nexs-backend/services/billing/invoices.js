@@ -5,7 +5,7 @@ const { loadSettings } = require('./settings');
 const { today: istToday } = require('../../utils/businessClock');
 
 const REVENUE_LINES = ['crm_subscription', 'ads_management', 'web_services', 'other'];
-const REQUIRED_SETTINGS = ['legal_name', 'address', 'state', 'state_code'];
+const REQUIRED_SETTINGS = ['legal_name', 'address', 'state', 'state_code', 'pan', 'bank_details', 'upi_id'];
 const MONEY = ['subtotal', 'cgst', 'sgst', 'igst', 'total', 'amount_paid', 'amount_credited', 'balance'];
 const DATES = ['invoice_date', 'due_date', 'period_start', 'period_end'];
 
