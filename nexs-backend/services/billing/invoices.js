@@ -212,8 +212,10 @@ async function getInvoice(db, id) {
 async function createDraftFromCharge(db, charge, today) {
     const s = await loadSettings(db);
     const p = periodFor(ymd(charge.next_invoice_date), charge.cycle, charge.timing);
+    // db may be a pool (own tx) or a connection already inside the worker's tx
+    const make = db.getConnection ? createDraft : (conn, input, uid) => writeDraft(conn, null, input, uid);
     try {
-        return await createDraft(db, {
+        return await make(db, {
             clientId: charge.client_id, tenantId: charge.tenant_id ?? null, recurringChargeId: charge.id,
             invoiceDate: today, dueDate: addDays(today, s.default_due_days), periodStart: p.start, periodEnd: p.end,
             lines: [{ description: charge.description, revenueLine: charge.revenue_line, quantity: 1, rate: charge.amount }],
