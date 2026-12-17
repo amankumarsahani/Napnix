@@ -110,11 +110,15 @@ test('not yet 3 days late, paid only, or auto_reminder off: no reminder', { skip
     assert.deepStrictEqual(b.sent, []);
 });
 
-test('reminder failures are counted as failed', { skip }, async (t) => {
+test('reminder failures are counted as failed; no email is skipped, not failed', { skip }, async (t) => {
     const { db, clientId, deps } = await setup();
     t.mock.method(console, 'error', () => {});
+    t.mock.method(console, 'warn', () => {});
     await issued(db, clientId, '2026-12-01');
+    // no email would fail every retry for ever, so it must not block the day's run
     deps.delivery = { sendReminder: async () => ({ sent: false, invoices: 1, error: 'Customer has no email' }) };
+    assert.deepStrictEqual(await runOnce(deps), { drafts: 0, reminders: 0, failed: 0 });
+    deps.delivery = { sendReminder: async () => ({ sent: false, invoices: 1, error: 'Send failed: smtp down' }) };
     assert.deepStrictEqual(await runOnce(deps), { drafts: 0, reminders: 0, failed: 1 });
     deps.delivery = { sendReminder: async () => { throw new Error('boom'); } };
     assert.strictEqual((await runOnce(deps)).failed, 1);

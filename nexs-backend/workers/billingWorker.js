@@ -52,6 +52,8 @@ async function sendReminders({ pool, today, delivery }) {
         try {
             const r = await delivery.sendReminder({ pool }, client_id);
             if (r.sent) reminders++;
+            // no email is a data gap, not an outage: retrying every 15 min would never succeed
+            else if (r.error === 'Customer has no email') console.warn(`[BillingWorker] reminder for client ${client_id} skipped: no email`);
             else if (r.error) {
                 failed++;
                 console.error(`[BillingWorker] reminder for client ${client_id}: ${r.error}`);
