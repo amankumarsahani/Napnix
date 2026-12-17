@@ -53,8 +53,6 @@ router.post('/:id/unsuspend', tenantController.unsuspendTenant);
 
 // Payment Management
 router.post('/:id/send-payment-link', tenantController.sendPaymentLink);
-router.post('/:id/send-billing-invoice', tenantController.sendBillingInvoice);
-router.post('/:id/mark-paid', tenantController.markPaid);
 
 // Agreement
 router.post('/:id/send-agreement', tenantController.sendAgreement);

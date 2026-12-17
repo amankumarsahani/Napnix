@@ -8,7 +8,8 @@
         "dev": "nodemon server.js",
         "db:init": "node database/setup.js",
         "migrate": "node database/migrate.js",
-        "test": "node --test \"tests/**/*.test.js\""
+        "test": "node --test \"tests/**/*.test.js\"",
+        "test:billing": "node --test --test-concurrency=1 \"tests/billing/*.test.js\""
     },
     "keywords": [
         "express",

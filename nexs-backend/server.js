@@ -335,6 +335,7 @@ backupWorker.start(60000); // Check every minute
 // Start plan lifecycle worker (trial reminders + expired-trial suspension)
 const planLifecycleWorker = require('./workers/planLifecycleWorker');
 planLifecycleWorker.start(60000); // Debounced to once/day internally
+require('./workers/billingWorker').start(60000); // Billing drafts + overdue reminders, once/day
 
 // Post rows owed by recurring expense templates
 require('./workers/expenseRecurringWorker').start(3600000);

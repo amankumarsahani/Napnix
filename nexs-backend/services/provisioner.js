@@ -337,6 +337,10 @@ EOFNODE`;
                 provisioning_completed_at: null
             });
 
+            // Billing customer for this tenant (non-fatal; migration 076 backfills the rest)
+            try { await require('./billing/customers').ensureForTenant(pool, tenant); }
+            catch (e) { console.error('[Provisioner] billing customer', e); }
+
             // 0. Select Server
             let server;
             if (preferredServerId) {

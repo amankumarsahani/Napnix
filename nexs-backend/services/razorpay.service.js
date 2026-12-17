@@ -175,6 +175,31 @@ class RazorpayService {
         }
     }
 
+    /** One-off payment link for an exact rupee amount (billing invoices). */
+    async createAmountPaymentLink({ amount, description, customer = {}, notes = {} }) {
+        const payload = {
+            amount: Math.round(amount * 100),
+            currency: 'INR',
+            description: String(description || 'Napnix invoice').slice(0, 2000),
+            reminder_enable: false,
+            notes: this.sanitizeNotes(notes)
+        };
+        if (customer.name || customer.email || customer.contact) {
+            payload.customer = {};
+            if (customer.name) payload.customer.name = customer.name;
+            if (customer.email) payload.customer.email = customer.email;
+            if (customer.contact) payload.customer.contact = customer.contact;
+        }
+        // Our own email carries the link, so Razorpay must not notify the customer.
+        payload.notify = { email: false, sms: false };
+        const link = await this.apiRequest('/payment_links', 'POST', payload);
+        return { id: link.id, short_url: link.short_url };
+    }
+
+    async cancelPaymentLink(id) {
+        return this.apiRequest(`/payment_links/${encodeURIComponent(id)}/cancel`, 'POST');
+    }
+
     async createHostedPaymentLink({
         planId,
         billingCycle = 'monthly',
