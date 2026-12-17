@@ -91,7 +91,7 @@ Old deposits are linked by hand through `/legacy-deposits`, not by the migration
 
 **Receipt → Finance account.** The method maps to `expenses.account`: upi → upi, cash → cash, bank_transfer / card / razorpay → bank. *(Builder's call.)*
 
-**Razorpay fees.** The receipt records the gross amount the customer paid. When the webhook payment entity has `fee` and `tax`, the same transaction writes an approved expense (category Banking & Finance, account bank, vendor Razorpay, `source_type='receipt'`, `source_id` = the receipt) for fee + tax, dated the payment date. The unique key is widened to `(source_type, source_id, type)`. *(Builder's call.)*
+**Razorpay fees.** The receipt records the gross amount the customer paid. When the webhook payment entity has a `fee`, the same transaction writes an approved expense (category Banking & Finance, account bank, vendor Razorpay, `source_type='receipt'`, `source_id` = the receipt) for the `fee` amount, dated the payment date. Razorpay's `fee` already includes its GST (`tax` is a part of `fee`), so `tax` is not added. The unique key is widened to `(source_type, source_id, type)`. *(Builder's call.)*
 
 **Other Razorpay money.** Any successful Razorpay payment that has `notes.tenant_id` but no `notes.invoice_id` gets the same treatment: plan self-checkout (`sendPaymentLink`, `endTrialAndRequestPayment`, public `/billing/payment-link`) and `subscription.charged`. In one transaction it creates an issued invoice for that amount (line: plan name + cycle, revenue line `crm_subscription`) and a receipt allocated to it. So every rupee lands in the registers. If that tenant has an active recurring charge, its `next_invoice_date` moves one cycle ahead, so the tenant is not billed twice for the same period. Admin stops creating new Razorpay subscriptions; existing ones keep working through this path. *(Builder's call.)*
 
@@ -138,7 +138,7 @@ Backend: `node --test`. Pure helpers get unit tests. Service tests use injected 
 | AC20 legacy link | `customers.test.js`: "Verma Advertisement" suggests the Verma Advertising client first. DB: link → receipt is_legacy, expense linked, row leaves the list |
 | AC21 no auto access change | `webhook.test.js` + DB: suspended tenant's invoice paid by link and by UPI → tenant status unchanged, provisioner not called |
 | Legacy receipts not credit | DB: link 2 old deposits → client credit stays 0, collections include them |
-| Razorpay fee expense | `webhook.test.js`: payment with fee 165 + tax 30 → one Banking & Finance expense of 195 linked to the receipt; replay → still one |
+| Razorpay fee expense | `gateway.test.js`: payment with fee 165 (tax 30 inside it) → one Banking & Finance expense of ₹165.00 linked to the receipt; replay → still one |
 | Non-invoice Razorpay money | `webhook.test.js`: self-checkout payment with tenant_id only → one issued invoice + receipt; active charge date moves one cycle |
 | Capital in/out balance | expense stats test: Capital In +2,000 and Capital Out −500 → balance +1,500, net unchanged |
 | Settings required | API: issue with empty `billing_legal_name` → 409 `{ error, settings_url }` |
