@@ -467,6 +467,7 @@ class ExpenseController {
             const status = req.path.endsWith('/approve') ? 'approved' : 'rejected';
             const [[row]] = await pool.query(`SELECT * FROM expenses WHERE id = ? AND ${LIVE}`, [req.params.id]);
             if (!row) return res.status(404).json({ error: 'Record not found' });
+            if (isLocked(row)) return lockedResponse(res, row);
             await pool.query(
                 'UPDATE expenses SET status = ?, approved_by = ?, approved_at = NOW() WHERE id = ?',
                 [status, req.user?.id || null, row.id]

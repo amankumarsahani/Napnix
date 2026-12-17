@@ -107,6 +107,17 @@ test('AC13 restore of a soft-deleted receipt-linked row -> 409', async () => {
     assert.ok(!wrote(/deleted_at = NULL/));
 });
 
+test('AC13 approve/reject on a receipt-linked row -> 409 with receipt_id, no write', async () => {
+    for (const path of ['/5/approve', '/5/reject']) {
+        reset([receiptRow]);
+        const res = mkRes();
+        await ctrl.setStatus({ params: { id: 5 }, path, user: { id: 1 } }, res);
+        assert.equal(res.code, 409, path);
+        assert.deepEqual(res.body, { error: 'Linked to a billing payment', receipt_id: 12 });
+        assert.ok(!wrote(/^\s*UPDATE expenses/));
+    }
+});
+
 test('unlinked rows still delete, update and bulk delete', async () => {
     reset([{ id: 4, type: 'expense', amount: 1, deleted_at: null }]);
     let res = mkRes();
