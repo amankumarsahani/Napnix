@@ -127,10 +127,35 @@ test('AC21: suspended tenant invoice paid by link keeps status', { skip }, async
     assert.strictEqual(t.status, 'suspended');
 });
 
+// Silence and capture the gateway's logs for the null cases.
+async function quiet(fn) {
+    const logs = []; const { warn, error } = console;
+    console.warn = console.error = (m) => logs.push(m);
+    try { await fn(); } finally { Object.assign(console, { warn, error }); }
+    return logs;
+}
+
+test('amount 0 or missing gives null with no receipt or invoice', { skip }, async () => {
+    const { db, tenantId, clientId } = await setup();
+    const id = await issued(db, clientId);
+    const logs = await quiet(async () => {
+        assert.strictEqual(await handleRazorpayPayment(db, { payment: payment({ id: 'pay_Z1', amount: 0 }), notes: { tenant_id: tenantId } }), null);
+        assert.strictEqual(await handleRazorpayPayment(db, { payment: payment({ id: 'pay_Z2', amount: undefined }), notes: { tenant_id: tenantId } }), null);
+        assert.strictEqual(await handleRazorpayPayment(db, { payment: payment({ id: 'pay_Z3', amount: 0 }), notes: { invoice_id: id } }), null);
+    });
+    assert.strictEqual(logs.length, 3);
+    assert.ok(logs.every((l) => /pay_Z\d not posted/.test(l)));
+    assert.strictEqual(await count(db, 'SELECT COUNT(*) AS n FROM receipts'), 0);
+    assert.strictEqual(await count(db, 'SELECT COUNT(*) AS n FROM invoices'), 1);
+});
+
 test('no invoice_id and no tenant_id gives null; unknown tenant or invoice gives null', { skip }, async () => {
     const { db } = await setup();
+    const logs = await quiet(async () => {
     assert.strictEqual(await handleRazorpayPayment(db, { payment: payment(), notes: {} }), null);
     assert.strictEqual(await handleRazorpayPayment(db, { payment: payment(), notes: { tenant_id: 9999 } }), null);
     assert.strictEqual(await handleRazorpayPayment(db, { payment: payment(), notes: { invoice_id: 9999 } }), null);
+    });
+    assert.strictEqual(logs.length, 2);
     assert.strictEqual(await count(db, 'SELECT COUNT(*) AS n FROM receipts'), 0);
 });

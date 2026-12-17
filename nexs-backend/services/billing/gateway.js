@@ -1,6 +1,6 @@
 // Razorpay payments into billing: every captured rupee becomes a receipt (spec: "Other Razorpay money").
 const { round2, addCycle } = require('./money');
-const { withTx } = require('./db');
+const { withTx, BillingError } = require('./db');
 const { recordIn } = require('./receipts');
 const { autoInvoiceForPayment } = require('./invoices');
 const { ensureForTenant } = require('./customers');
@@ -58,7 +58,7 @@ async function payTenant(conn, tenant, notes, base) {
 /**
  * Posts a successful Razorpay payment to billing. Idempotent on payment.id.
  * Returns { receiptId, invoiceId }, or null when the payment is not ours to post.
- * DB errors propagate so the webhook answers 500 and Razorpay retries.
+ * Bad payment data (BillingError < 500) is logged and gives null. DB errors propagate so Razorpay retries.
  */
 async function handleRazorpayPayment(db, { payment, notes = {} }) {
     const invoiceId = toId(notes.invoice_id);
@@ -91,6 +91,11 @@ async function handleRazorpayPayment(db, { payment, notes = {} }) {
         if (e.code === 'ER_DUP_ENTRY') {
             const winner = await existing(db, payment.id);
             if (winner) return { ...winner, invoiceId: invoiceId ?? winner.invoiceId };
+        }
+        // Bad payment data never gets better on retry: log it, and let the webhook still activate the tenant.
+        if (e instanceof BillingError && e.status < 500) {
+            console.error(`[Billing] Razorpay ${payment.id} not posted: ${e.message}`);
+            return null;
         }
         throw e;
     }
