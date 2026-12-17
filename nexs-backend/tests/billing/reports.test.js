@@ -161,7 +161,7 @@ test('collections include legacy receipts, exclude voided', { skip }, async () =
     assert.deepStrictEqual(f.byMonth, [{ month: '2026-11', amount: 700 }]);
 });
 
-test('unlinkedDeposits counts only unlinked customer-income deposits', { skip }, async () => {
+test('unlinkedDeposits counts customer-income deposits with no receipt, customer set or not', { skip }, async () => {
     const { db, clientId } = await setup();
     await addExpense(db, { type: 'deposit', date: '2026-12-01', category: 'Sales', amount: 10 });
     await addExpense(db, { type: 'deposit', date: '2026-12-01', category: 'Client Payment', amount: 10 });
@@ -169,7 +169,7 @@ test('unlinkedDeposits counts only unlinked customer-income deposits', { skip },
     await addExpense(db, { type: 'deposit', date: '2026-12-01', category: 'Interest', amount: 10 });
     const [d] = await addExpense(db, { type: 'deposit', date: '2026-12-01', category: 'Sales', amount: 10 });
     await db.query('UPDATE expenses SET deleted_at=NOW() WHERE id=?', [d.insertId]);
-    assert.strictEqual(await rep.unlinkedDeposits(db), 2);
+    assert.strictEqual(await rep.unlinkedDeposits(db), 3);
 });
 
 test('receipts and expense registers; csv escaping and formula guard', { skip }, async () => {

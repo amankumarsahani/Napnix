@@ -264,16 +264,24 @@ module.exports = {
 
     remindClient: handle((req) => delivery.sendReminder(delivery.defaultDeps(), id(req.params.id))),
 
+    // Customer-income deposits with no receipt yet, whether or not a customer was picked in the Finance Tracker.
     listLegacyDeposits: handle(async () => {
         const [rows] = await pool.query(
-            `SELECT id, ${D('date')} AS date, vendor, amount, category, description, payment_method FROM expenses
-             WHERE type = 'deposit' AND category IN (?) AND client_id IS NULL AND source_id IS NULL AND deleted_at IS NULL
+            `SELECT id, ${D('date')} AS date, vendor, amount, category, description, payment_method, client_id FROM expenses
+             WHERE type = 'deposit' AND category IN (?) AND source_id IS NULL AND deleted_at IS NULL
              ORDER BY date DESC, id DESC`, [reports.DEPOSIT_NEEDS_CLIENT]);
         const [clients] = await pool.query('SELECT id, name, company, billing_name FROM clients');
-        return rows.map((r) => ({
-            ...r, amount: round2(Number(r.amount)),
-            suggestions: customers.suggestForText(`${r.vendor || ''} ${r.description || ''}`, clients),
-        }));
+        const byId = new Map(clients.map((c) => [c.id, c]));
+        return rows.map((r) => {
+            let suggestions = customers.suggestForText(`${r.vendor || ''} ${r.description || ''}`, clients);
+            const own = byId.get(r.client_id);
+            // the customer already picked on the deposit goes first
+            if (own) {
+                suggestions = [{ client_id: own.id, name: own.name || own.company || own.billing_name, score: 1 },
+                    ...suggestions.filter((s) => s.client_id !== own.id)].slice(0, 3);
+            }
+            return { ...r, amount: round2(Number(r.amount)), suggestions };
+        });
     }),
     linkLegacyDeposit: handle(async (req) => {
         const expenseId = id(req.params.expenseId, 'expenseId');

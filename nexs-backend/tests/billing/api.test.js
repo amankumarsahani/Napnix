@@ -125,6 +125,26 @@ test('AC20: linking a legacy deposit records a receipt and drops it from the lis
     assert.strictEqual(r.status, 409);
 });
 
+test('a deposit saved with a customer in the Finance Tracker is listed with that customer first, and links', { skip }, async () => {
+    const { db } = await setupDb();
+    const [a] = await db.query("INSERT INTO clients (name, company, email) VALUES ('Asha', 'Asha Traders', 'asha@x.in')");
+    const [b] = await db.query("INSERT INTO clients (name, company, email) VALUES ('Bala', 'Bala Foods', 'bala@x.in')");
+    const [e] = await db.query(
+        `INSERT INTO expenses (type, date, vendor, category, description, amount, account, payment_method, status, client_id)
+         VALUES ('deposit', '2026-07-01', 'ASHA TRADERS', 'Sales', 'July', 800, 'bank', 'upi', 'approved', ?)`, [b.insertId]);
+    let r = await call('GET', '/api/billing/legacy-deposits');
+    const row = r.json.find((x) => x.id === e.insertId);
+    assert.ok(row, 'deposit with client_id must be listed');
+    assert.strictEqual(row.client_id, b.insertId);
+    assert.strictEqual(row.suggestions[0].client_id, b.insertId);
+    assert.ok(row.suggestions.some((s) => s.client_id === a.insertId));
+    assert.strictEqual(row.suggestions.filter((s) => s.client_id === b.insertId).length, 1);
+    r = await call('POST', `/api/billing/legacy-deposits/${e.insertId}/link`, { body: { client_id: b.insertId } });
+    assert.strictEqual(r.status, 200, r.text);
+    r = await call('GET', '/api/billing/legacy-deposits');
+    assert.ok(!r.json.some((x) => x.id === e.insertId));
+});
+
 test('AC18: tenant summary gives client, charge, dates, balance, overdue, last receipt', { skip }, async () => {
     const { db, planId } = await setupDb();
     const [t] = await db.query("INSERT INTO tenants (name, slug, email, plan_id, status) VALUES ('Asha', 'asha', 'a@x.in', ?, 'active')", [planId]);

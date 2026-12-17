@@ -134,7 +134,7 @@ async function gstThreshold(db, { today }) {
 async function unlinkedDeposits(db) {
     const [[r]] = await db.query(
         `SELECT COUNT(*) AS n FROM expenses WHERE type='deposit' AND category IN (?)
-         AND client_id IS NULL AND source_id IS NULL AND deleted_at IS NULL`, [DEPOSIT_NEEDS_CLIENT]);
+         AND source_id IS NULL AND deleted_at IS NULL`, [DEPOSIT_NEEDS_CLIENT]);
     return Number(r.n);
 }
 
