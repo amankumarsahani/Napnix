@@ -120,10 +120,15 @@ async function profit(db, { from, to, basis = 'invoiced' } = {}) {
     return { byMonth, byLine, capital: { in: num(cap.cin), out: num(cap.cout) } };
 }
 
+// Turnover: pre-tax invoiced income plus linked old deposits (legacy receipts have no invoice).
 async function gstThreshold(db, { today }) {
     const fy = fyOf(today), { from, to } = fyRange(fy);
-    const { total } = await invoicedIncome(db, from, to);
-    return { fy, turnover: total, limit: GST_LIMIT, warnAt: GST_WARN, warn: total >= GST_WARN };
+    const { total: invoiced } = await invoicedIncome(db, from, to);
+    const [[l]] = await db.query(
+        `SELECT COALESCE(SUM(amount),0) AS s FROM receipts
+         WHERE is_legacy=1 AND voided_at IS NULL AND received_on BETWEEN ? AND ?`, [from, to]);
+    const turnover = round2(invoiced + num(l.s));
+    return { fy, turnover, limit: GST_LIMIT, warnAt: GST_WARN, warn: turnover >= GST_WARN };
 }
 
 async function unlinkedDeposits(db) {

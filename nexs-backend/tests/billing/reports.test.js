@@ -88,6 +88,20 @@ test('AC17: gst threshold warns at 1500000', { skip }, async () => {
     assert.deepStrictEqual([g.fy, g.turnover, g.warn], ['27-28', 0, false]);
 });
 
+test('gst threshold adds legacy receipts in the FY, not voided or plain ones', { skip }, async () => {
+    const { db, clientId } = await setup();
+    await issued(db, clientId, { rate: 1000, date: '2026-12-01' });
+    const legacy = (date, amount, voided = null) => db.query(
+        'INSERT INTO receipts (client_id, received_on, amount, method, is_legacy, voided_at) VALUES (?,?,?,?,1,?)',
+        [clientId, date, amount, 'cash', voided]);
+    await legacy('2026-06-10', '700.50');
+    await legacy('2026-07-10', 300, new Date());
+    await legacy('2026-03-31', 900); // FY 25-26
+    await db.query("INSERT INTO receipts (client_id, received_on, amount, method) VALUES (?, '2026-12-05', 1000, 'upi')", [clientId]);
+    const g = await rep.gstThreshold(db, { today: '2026-12-17' });
+    assert.strictEqual(g.turnover, 1700.5);
+});
+
 test('AC14: capital stays out of profit income and expense', { skip }, async () => {
     const { db, clientId } = await setup();
     await issued(db, clientId, { rate: 1000, date: '2026-12-01' });
