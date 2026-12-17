@@ -35,10 +35,6 @@ function fakes(db, o = {}) {
         razorpay: { createAmountPaymentLink: async (a) => { calls.rz.push(a); if (o.rzFail) throw new Error('rz down'); return { id: 'plink_1', short_url: 'https://rzp.io/i/abc' }; } },
         pdf: { generateFromHtml: async (h) => { calls.pdf.push(h); return Buffer.from('%PDF'); } },
         email: { sendEmail: async (m) => { calls.mail.push(m); if (o.mailFail && calls.mail.length <= o.mailFail) throw new Error('smtp down'); return {}; } },
-        templates: {
-            findBySlug: async () => ({ content: '<p>{{invoice_number}}|{{total_amount}}|{{payment_instructions}}</p>' }),
-            renderTemplate: (c, v) => c.replace(/\{\{(\w+)\}\}/g, (_, k) => v[k] ?? ''),
-        },
     };
     return { deps, calls };
 }
@@ -51,6 +47,7 @@ test('AC4: 7000 invoice sends 7,000.00 and link amount 7000', { skip }, async ()
     const r = await delivery.sendInvoice(deps, ids[0]);
     assert.strictEqual(calls.rz[0].amount, 7000);
     assert.match(calls.pdf[0], /7,000\.00/);
+    assert.doesNotMatch(calls.pdf[0], /Tax Invoice/);
     assert.deepStrictEqual(calls.rz[0].notes.source, 'billing_invoice');
     assert.strictEqual(calls.mail[0].subject.startsWith('Invoice NPX/'), true);
     assert.ok(calls.mail[0].subject.endsWith(' - Napnix'));

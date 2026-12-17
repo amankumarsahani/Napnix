@@ -1,25 +1,19 @@
 const { round2 } = require('./money');
 const { BillingError } = require('./db');
 const { getInvoice } = require('./invoices');
+const { renderInvoiceHtml, inr, esc } = require('./invoiceHtml');
 const { today } = require('../../utils/businessClock');
 
 const SENDABLE = ['issued', 'partially_paid'];
-const inr = (n) => Number(n).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const clip = (m) => String(m).slice(0, 500);
 const ourEmail = () => process.env.SMTP_FROM_EMAIL || process.env.ZOHO_FROM_EMAIL || process.env.SMTP_USER || 'support@napnix.in';
 
 function defaultDeps() {
-    const DocumentTemplateModel = require('../../models/document-template.model');
     return {
         pool: require('../../config/database').pool,
         razorpay: require('../razorpay.service'),
         pdf: require('../pdf.service'),
         email: require('../email.service'),
-        templates: {
-            findBySlug: (s) => DocumentTemplateModel.findBySlug(s),
-            renderTemplate: (c, v) => DocumentTemplateModel.renderTemplate(c, v),
-        },
     };
 }
 
@@ -47,39 +41,6 @@ async function ensurePaymentLink(deps, invoiceId) {
     return linkFor(deps, await loadSendable(deps, invoiceId));
 }
 
-async function renderPdf(deps, inv, link) {
-    const s = inv.seller || {};
-    const b = inv.bill_to || {};
-    const tax = round2(inv.cgst + inv.sgst + inv.igst);
-    const one = inv.lines.length === 1 ? inv.lines[0] : null;
-    const rates = [...new Set(inv.lines.map((l) => l.tax_rate))];
-    const pay = [link && `Pay online: ${link}`, s.bank_details && `Bank: ${s.bank_details}`, s.upi_id && `UPI: ${s.upi_id}`].filter(Boolean);
-    const vars = {
-        title: inv.is_tax_invoice ? 'Tax Invoice' : 'Invoice',
-        invoice_number: inv.number,
-        invoice_date: inv.invoice_date,
-        due_date: inv.due_date,
-        our_address: `${s.legal_name || 'Napnix'}, ${s.address || ''}`,
-        our_email: ourEmail(),
-        contact_name: b.name,
-        company_name: [b.address, b.gstin && `GSTIN ${b.gstin}`].filter(Boolean).join(', '),
-        client_email: b.email,
-        item_description: inv.lines.map((l) => esc(l.description)).join('<br>'),
-        quantity: one ? String(one.quantity) : '',
-        rate: one ? inr(one.rate) : '',
-        amount: inr(inv.subtotal),
-        subtotal: inr(inv.subtotal),
-        // shortcut: the stored template always has a tax row, so non-tax invoices show 0.00 there; remove when the template is edited.
-        tax_rate: inv.is_tax_invoice ? rates.map((r) => `${r}%`).join(', ') : '0%',
-        tax_amount: inr(inv.is_tax_invoice ? tax : 0),
-        total_amount: inr(inv.total),
-        payment_instructions: pay.join(' | '),
-    };
-    const tpl = await deps.templates.findBySlug('invoice');
-    if (!tpl) throw new Error('Invoice template not found');
-    return deps.pdf.generateFromHtml(deps.templates.renderTemplate(tpl.content, vars));
-}
-
 function emailHtml(heading, intro, rows, link) {
     const items = rows.map((r) => `<tr><td style="padding:6px 0">${esc(r.number)} (due ${esc(r.due_date)})</td><td style="padding:6px 0;text-align:right">Rs. ${inr(r.balance)}</td></tr>`).join('');
     return `<!DOCTYPE html><html><body style="font-family:Arial,sans-serif;background:#f1f5f9;padding:24px">
@@ -103,7 +64,7 @@ async function sendInvoice(deps, invoiceId) {
     let linkError = null;
     try { link = await linkFor(deps, inv); } catch (e) { linkError = `Payment link failed: ${e.message}`; }
     try {
-        const pdf = await renderPdf(deps, inv, link);
+        const pdf = await deps.pdf.generateFromHtml(renderInvoiceHtml(inv, { paymentLinkUrl: link }));
         const title = inv.is_tax_invoice ? 'Tax Invoice' : 'Invoice';
         await deps.email.sendEmail({
             to,
@@ -129,7 +90,7 @@ async function sendReminder(deps, clientId) {
     const invs = [];
     for (const { id } of ids) invs.push(await getInvoice(deps.pool, id));
     const to = invs[0].bill_to?.email;
-    if (!to) return { sent: false, invoices: invs.length };
+    if (!to) return { sent: false, invoices: invs.length, error: 'Customer has no email' };
     let link = null;
     // one invoice: its own link; several: no single amount fits, so no link
     if (invs.length === 1) { try { link = await linkFor(deps, invs[0]); } catch (_) { /* reminder goes without a link */ } }
@@ -141,8 +102,8 @@ async function sendReminder(deps, clientId) {
             html: emailHtml('Payment reminder',
                 `Hello ${esc(invs[0].bill_to.name)}, the following invoice(s) are overdue. Total outstanding: Rs. ${inr(total)}.`, invs, link),
         });
-    } catch (_) {
-        return { sent: false, invoices: invs.length };
+    } catch (e) {
+        return { sent: false, invoices: invs.length, error: clip(`Send failed: ${e.message}`) };
     }
     await deps.pool.query('UPDATE invoices SET reminder_sent_at=NOW() WHERE id IN (?)', [invs.map((i) => i.id)]);
     return { sent: true, invoices: invs.length };
