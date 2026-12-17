@@ -205,4 +205,11 @@ test('AC18: tenant summary gives client, charge, dates, balance, overdue, last r
     r = await call('GET', '/api/billing/exports/sales.csv?fy=26-27');
     assert.strictEqual(r.status, 200);
     assert.match(r.headers.get('content-disposition'), /attachment; filename="sales-26-27\.csv"/);
+
+    // receipts list says how much of each receipt is still free to use as credit
+    r = await call('POST', '/api/billing/receipts', { body: { client_id: clientId, received_on: '2026-12-02', amount: '500', method: 'upi', reference: 'UTR10' } });
+    assert.strictEqual(r.status, 201, r.text);
+    r = await call('GET', `/api/billing/receipts?client_id=${clientId}`);
+    const byRef = Object.fromEntries(r.json.data.map((x) => [x.reference, x.unallocated]));
+    assert.deepStrictEqual(byRef, { UTR9: 0, UTR10: 500 });
 });

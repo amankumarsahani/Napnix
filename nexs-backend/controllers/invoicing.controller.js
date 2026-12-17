@@ -239,7 +239,12 @@ module.exports = {
                 (SELECT COALESCE(SUM(a.amount),0) FROM receipt_allocations a WHERE a.receipt_id = r.id) AS allocated
              FROM receipts r JOIN clients c ON c.id = r.client_id ${w}
              ORDER BY r.received_on DESC, r.id DESC LIMIT ? OFFSET ?`, [...args, PAGE_SIZE, (p - 1) * PAGE_SIZE]);
-        const data = rows.map((r) => ({ ...r, amount: round2(Number(r.amount)), allocated: round2(Number(r.allocated)) }));
+        const data = rows.map((r) => {
+            const amt = round2(Number(r.amount)), allocated = round2(Number(r.allocated));
+            // credit left to apply; voided and legacy receipts carry none (same rule as receipts.allocateCredit)
+            const unallocated = r.voided_at || r.is_legacy ? 0 : round2(amt - allocated);
+            return { ...r, amount: amt, allocated, unallocated };
+        });
         return { data, total: Number(n) };
     }),
     createReceipt: handle(async (req, res) => {
