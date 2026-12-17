@@ -1,5 +1,9 @@
 const { pool } = require('../config/database');
 
+// Billing columns are only written when the request sends them.
+const BILLING_FIELDS = ['billing_name', 'billing_address', 'state', 'state_code', 'gstin'];
+const billingFields = (d) => Object.fromEntries(BILLING_FIELDS.filter(k => d[k] !== undefined).map(k => [k, d[k] || null]));
+
 const ClientModel = {
     // Create new client
     async create(clientData) {
@@ -20,7 +24,10 @@ const ClientModel = {
             [dbName, email, phone, dbCompany, address, website, industry, status, notes, assignedTo || createdBy]
         );
 
-        return result.insertId;
+        const id = result.insertId;
+        const b = billingFields(clientData);
+        if (Object.keys(b).length) await pool.query('UPDATE clients SET ? WHERE id = ?', [b, id]);
+        return id;
     },
 
     // Get all clients with filters and pagination
@@ -105,6 +112,8 @@ const ClientModel = {
        WHERE id = ?`,
             [dbName, email, phone, dbCompany, website, industry, address, status, notes, id]
         );
+        const b = billingFields(clientData);
+        if (Object.keys(b).length) await pool.query('UPDATE clients SET ? WHERE id = ?', [b, id]);
 
         return this.findById(id);
     },

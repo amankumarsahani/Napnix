@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const ClientController = require('../controllers/client.controller');
-const { auth } = require('../middleware/auth');
+const { auth, isAdmin } = require('../middleware/auth');
 
 // All routes require authentication
 router.use(auth);
@@ -13,6 +13,7 @@ router.get('/stats', ClientController.getStats);
 router.get('/', ClientController.getAll);
 router.get('/:id', ClientController.getById);
 router.get('/:id/payments', ClientController.getPayments);
+router.get('/:id/statement', isAdmin, ClientController.statement);
 router.get('/:id/activities', ClientController.getActivities);
 router.post('/', ClientController.create);
 router.put('/:id', ClientController.update);

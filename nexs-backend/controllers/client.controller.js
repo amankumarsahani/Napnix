@@ -169,6 +169,18 @@ const ClientController = {
         }
     },
 
+    // Billing statement: invoices, credit notes, receipts, credit (admin only, see routes)
+    async statement(req, res) {
+        try {
+            const data = await require('../services/billing/customers').statement(pool, req.params.id);
+            if (!data) return res.status(404).json({ error: 'Client not found' });
+            res.json(data);
+        } catch (error) {
+            console.error('Client statement error:', error);
+            res.status(500).json({ error: 'Failed to fetch statement' });
+        }
+    },
+
     // Get client payments
     async getPayments(req, res) {
         try {
