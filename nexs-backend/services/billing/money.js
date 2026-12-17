@@ -95,4 +95,4 @@ function periodFor(date, cycle, timing) {
   return { start: date, end: addDays(addCycle(date, cycle, anchor), -1) };
 }
 
-module.exports = { round2, parseAmount, fyOf, fyRange, formatNumber, computeTotals, invoiceStatus, ageBucket, addCycle, periodFor };
+module.exports = { round2, parseAmount, fyOf, fyRange, formatNumber, computeTotals, invoiceStatus, ageBucket, addCycle, addDays, periodFor };
