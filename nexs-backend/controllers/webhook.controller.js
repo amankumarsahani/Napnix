@@ -16,6 +16,7 @@ const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const axios = require('axios');
 const { ADMIN_SLUG, saveAdminMetaLead } = require('../services/metaLeadToAdmin');
+const billingGateway = require('../services/billing/gateway');
 
 class WebhookController {
     /**
@@ -226,6 +227,11 @@ class WebhookController {
 
         if (!tenantId) return;
 
+        await billingGateway.handleRazorpayPayment(pool, {
+            payment,
+            notes: { ...this.getNotes(subscription.notes), ...this.getNotes(payment.notes), tenant_id: tenantId }
+        });
+
         // Get subscription ID from database
         const [subs] = await pool.query(
             'SELECT id FROM subscriptions WHERE razorpay_subscription_id = ?',
@@ -323,9 +329,12 @@ class WebhookController {
         const notes = this.getNotes(payment.notes);
         const tenantId = notes.tenant_id;
 
+        await billingGateway.handleRazorpayPayment(pool, { payment, notes });
+
         if (!tenantId) return;
 
-        const subscriptionId = await this.activateTenantAccess(
+        // Invoice payments never change tenant access (admin billing spec).
+        const subscriptionId = notes.invoice_id ? null : await this.activateTenantAccess(
             tenantId,
             this.parsePlanId(notes),
             notes.billing_cycle || 'monthly'
@@ -379,12 +388,20 @@ class WebhookController {
         const notes = this.getNotes(payment?.notes, paymentLink?.notes);
         const tenantId = notes.tenant_id;
 
+        if (payment) {
+            await billingGateway.handleRazorpayPayment(pool, {
+                payment: { ...payment, amount: payment.amount || paymentLink?.amount_paid },
+                notes
+            });
+        }
+
         if (!tenantId) {
             console.log('[Webhook] Payment link paid without tenant context; skipping tenant activation');
             return;
         }
 
-        const subscriptionId = await this.activateTenantAccess(
+        // Invoice payments never change tenant access (admin billing spec).
+        const subscriptionId = notes.invoice_id ? null : await this.activateTenantAccess(
             tenantId,
             this.parsePlanId(notes),
             notes.billing_cycle || 'monthly'

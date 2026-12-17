@@ -230,4 +230,4 @@ const allocateCredit = (db, { receiptId, invoiceId, amount }) => withTx(db, asyn
     return getReceipt(conn, receiptId);
 });
 
-module.exports = { record, voidReceipt, allocateCredit, getReceipt, METHOD_ACCOUNT };
+module.exports = { record, recordIn, voidReceipt, allocateCredit, getReceipt, METHOD_ACCOUNT };
