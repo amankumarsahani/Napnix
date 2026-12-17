@@ -180,4 +180,4 @@ async function expenseRegisterCsv(db, { from, to }) {
         rows.map((r) => [r.date, r.vendor, r.category, r.description, n(r.amount), n(r.tax_amount), r.account, r.payment_method]));
 }
 
-module.exports = { dues, collections, profit, gstThreshold, unlinkedDeposits, salesRegisterCsv, receiptsRegisterCsv, expenseRegisterCsv };
+module.exports = { dues, collections, profit, gstThreshold, unlinkedDeposits, salesRegisterCsv, receiptsRegisterCsv, expenseRegisterCsv, DEPOSIT_NEEDS_CLIENT };
