@@ -327,7 +327,7 @@ module.exports = {
         return {
             client,
             charge: chargeRow(charge) || null,
-            next_invoice_date: charge?.next_invoice_date ?? null,
+            next_invoice_date: charge?.active ? charge.next_invoice_date : null,
             balance: round2(Number(open.balance)),
             overdue: Number(open.overdue) === 1,
             last_receipt: last ? { amount: round2(Number(last.amount)), received_on: last.received_on } : null,

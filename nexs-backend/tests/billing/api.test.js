@@ -170,6 +170,13 @@ test('AC18: tenant summary gives client, charge, dates, balance, overdue, last r
     assert.strictEqual(s.balance, 1600);
     assert.strictEqual(s.overdue, true);
     assert.deepStrictEqual(s.last_receipt, { amount: 400, received_on: '2026-12-01' });
+    assert.strictEqual(s.charge.active, true);
+
+    // a paused charge shows as paused, with no next invoice date
+    r = await call('PATCH', `/api/billing/charges/${chargeId}`, { body: { active: false } });
+    assert.strictEqual(r.status, 200, r.text);
+    r = await call('GET', `/api/billing/summary/tenant/${t.insertId}`);
+    assert.deepStrictEqual([r.json.charge.active, r.json.next_invoice_date], [false, null]);
 
     r = await call('GET', '/api/billing/invoices?client_id=' + clientId);
     assert.deepStrictEqual([r.status, r.json.total], [200, 2]);
