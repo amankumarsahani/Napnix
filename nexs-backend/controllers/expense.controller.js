@@ -1,7 +1,10 @@
 const { pool } = require('../config/database');
 const { today } = require('../utils/businessClock');
 
-const TYPES = ['expense', 'deposit'];
+const TYPES = ['expense', 'deposit', 'capital'];
+const CAPITAL_CATEGORIES = ['Capital In', 'Capital Out'];
+// A deposit in these categories is customer money, so it must name the customer.
+const CUSTOMER_CATEGORIES = ['Client Payment', 'Subscription Revenue', 'Sales'];
 const METHODS = ['cash', 'card', 'bank_transfer', 'upi', 'other'];
 const ACCOUNTS = ['bank', 'cash', 'upi', 'card', 'wallet', 'other'];
 const INTERVALS = ['monthly', 'quarterly', 'yearly'];
@@ -14,7 +17,7 @@ const COUNTED = `${LIVE} AND status = 'approved'`;
 const isDate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v) && !isNaN(new Date(v + 'T00:00:00Z'));
 const isMoney = (v) => Number.isFinite(v) && v >= 0 && v < 1e10;
 
-// Returns an error string or null. Only keys present in `b` are checked, so it serves create and patch.
+// Returns an error string, a { field, error } object, or null. Only keys present in `b` are checked, so it serves create and patch.
 function validate(b, { requireCore }) {
     if (requireCore && (!b.date || b.amount === undefined || b.amount === '')) return 'date and amount are required';
     if (b.date !== undefined && !isDate(String(b.date))) return 'date must be YYYY-MM-DD';
@@ -35,6 +38,9 @@ function validate(b, { requireCore }) {
         }
     }
     if (b.currency != null && !/^[A-Z]{3}$/.test(b.currency)) return 'currency must be a 3-letter code';
+    if (b.type === 'capital' && b.category !== undefined && !CAPITAL_CATEGORIES.includes(String(b.category).trim())) {
+        return { field: 'category', error: `category must be one of: ${CAPITAL_CATEGORIES.join(', ')} for capital` };
+    }
     if (b.is_recurring && !INTERVALS.includes(b.recurring_interval)) return 'recurring_interval is required when is_recurring is set';
     if (b.category !== undefined && (!String(b.category).trim() || String(b.category).length > 100)) return 'category must be 1-100 chars';
     if (b.receipt_url && !/^https?:\/\//i.test(b.receipt_url)) return 'receipt_url must be an http(s) URL';
@@ -70,6 +76,9 @@ async function resolvePerson(db, body) {
     }
     return { id: null, name: null };
 }
+
+const isLocked = (row) => row.source_type === 'receipt';
+const lockedResponse = (res, row) => res.status(409).json({ error: 'Linked to a billing payment', receipt_id: row.source_id });
 
 class ExpenseController {
     async getAll(req, res) {
@@ -136,7 +145,7 @@ class ExpenseController {
             const byType = async (from) => {
                 const [rows] = await pool.query(
                     `SELECT type, COALESCE(SUM(amount),0) as total FROM expenses
-                     WHERE ${COUNTED} AND date >= ? AND date <= ? GROUP BY type`, [from, t]
+                     WHERE ${COUNTED} AND type <> 'capital' AND date >= ? AND date <= ? GROUP BY type`, [from, t]
                 );
                 return Object.fromEntries(rows.map(r => [r.type, parseFloat(r.total)]));
             };
@@ -151,6 +160,17 @@ class ExpenseController {
                 );
                 return rows.map(r => ({ ...r, total: parseFloat(r.total) }));
             };
+            // Capital is owners' money, not trading: reported on its own, kept out of net.
+            const capitalSum = async (from) => {
+                const [rows] = await pool.query(
+                    `SELECT category, COALESCE(SUM(amount),0) as total FROM expenses
+                     WHERE ${COUNTED} AND type = 'capital' AND date >= ? AND date <= ? GROUP BY category`, [from, t]
+                );
+                const sum = (c) => parseFloat(rows.find(r => r.category === c)?.total || 0);
+                return { in: sum('Capital In'), out: sum('Capital Out') };
+            };
+            const capital = { thisMonth: await capitalSum(monthStart), ytd: await capitalSum(yearStart) };
+
             const expByCategory = await byCategory('expense');
             const depByCategory = await byCategory('deposit');
 
@@ -158,7 +178,7 @@ class ExpenseController {
             const [monthlyTrend] = await pool.query(
                 `SELECT DATE_FORMAT(date,'%Y-%m') as month, type, COALESCE(SUM(amount),0) as total
                  FROM expenses
-                 WHERE ${COUNTED} AND date >= DATE_SUB(?, INTERVAL 12 MONTH) AND date <= ?
+                 WHERE ${COUNTED} AND type <> 'capital' AND date >= DATE_SUB(?, INTERVAL 12 MONTH) AND date <= ?
                  GROUP BY month, type ORDER BY month ASC`, [t, t]
             );
             const trendMap = {};
@@ -192,7 +212,7 @@ class ExpenseController {
             // Balance per account across all time (deposits in, expenses out).
             const [balances] = await pool.query(
                 `SELECT account,
-                        COALESCE(SUM(CASE WHEN type = 'deposit' THEN amount ELSE -amount END),0) AS balance
+                        COALESCE(SUM(CASE WHEN type = 'deposit' OR (type = 'capital' AND category = 'Capital In') THEN amount ELSE -amount END),0) AS balance
                  FROM expenses WHERE ${COUNTED} GROUP BY account ORDER BY account`
             );
 
@@ -227,6 +247,7 @@ class ExpenseController {
                         thisMonth: (monthByType['deposit'] || 0) - (monthByType['expense'] || 0),
                         ytd: depYtd - expYtd,
                     },
+                    capital,
                     monthlyTrend: trend,
                     bySpender: bySpender.map(r => ({ ...r, total: parseFloat(r.total) })),
                     accountBalances: balances.map(r => ({ account: r.account, balance: parseFloat(r.balance) })),
@@ -337,7 +358,14 @@ class ExpenseController {
         try {
             const b = req.body;
             const bad = validate(b, { requireCore: true });
-            if (bad) return res.status(400).json({ error: bad });
+            if (bad) return res.status(400).json(typeof bad === 'string' ? { error: bad } : bad);
+            if (b.type === 'capital' && b.category === undefined) {
+                return res.status(400).json({ field: 'category', error: `category must be one of: ${CAPITAL_CATEGORIES.join(', ')} for capital` });
+            }
+            const clientId = b.client_id ? Number(b.client_id) : null;
+            if (b.type === 'deposit' && CUSTOMER_CATEGORIES.includes(String(b.category || '').trim()) && !clientId) {
+                return res.status(400).json({ field: 'client_id', error: 'client_id is required for this category' });
+            }
 
             const person = await resolvePerson(pool, b);
             if (person === null) return res.status(400).json({ error: 'spent_by_id not found' });
@@ -350,8 +378,8 @@ class ExpenseController {
             const [result] = await pool.query(
                 `INSERT INTO expenses (type, date, amount, currency, tax_amount, category, description, vendor,
                  spent_by, spent_by_id, payment_method, account, is_recurring, recurring_interval, next_due_date,
-                 notes, reference, receipt_url, status, approved_by, approved_at, created_by)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                 notes, reference, receipt_url, status, approved_by, approved_at, created_by, client_id)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
                 [
                     b.type || 'expense', date, parseFloat(b.amount), b.currency || 'INR',
                     parseFloat(b.tax_amount) || 0, (b.category || 'Other').trim(),
@@ -361,7 +389,7 @@ class ExpenseController {
                     isRecurring ? addInterval(date, b.recurring_interval) : null,
                     b.notes || null, b.reference || null, b.receipt_url || null,
                     status, approved ? req.user?.id || null : null, approved ? new Date() : null,
-                    req.user?.id || null
+                    req.user?.id || null, clientId
                 ]
             );
 
@@ -379,10 +407,11 @@ class ExpenseController {
             const { id } = req.params;
             const b = req.body;
             const bad = validate(b, { requireCore: false });
-            if (bad) return res.status(400).json({ error: bad });
+            if (bad) return res.status(400).json(typeof bad === 'string' ? { error: bad } : bad);
 
             const [[before]] = await pool.query(`SELECT * FROM expenses WHERE id = ? AND ${LIVE}`, [id]);
             if (!before) return res.status(404).json({ error: 'Record not found' });
+            if (isLocked(before)) return lockedResponse(res, before);
 
             // tax cap must hold against the stored amount when only tax_amount is patched
             if (b.tax_amount !== undefined && b.amount === undefined && parseFloat(b.tax_amount) > parseFloat(before.amount)) {
@@ -456,6 +485,8 @@ class ExpenseController {
         const marks = ids.map(() => '?').join(',');
         const [rows] = await pool.query(`SELECT * FROM expenses WHERE id IN (${marks}) AND ${LIVE}`, ids);
         if (!rows.length) return 0;
+        const locked = rows.find(isLocked);
+        if (locked) return { locked };
         const liveIds = rows.map(r => r.id);
         await pool.query(
             `UPDATE expenses SET deleted_at = NOW(), deleted_by = ? WHERE id IN (${liveIds.map(() => '?').join(',')})`,
@@ -468,6 +499,7 @@ class ExpenseController {
     async delete(req, res) {
         try {
             const n = await this.softDelete([req.params.id], req.user?.id);
+            if (n.locked) return lockedResponse(res, n.locked);
             if (!n) return res.status(404).json({ error: 'Record not found' });
             res.json({ success: true });
         } catch (err) {
@@ -482,6 +514,7 @@ class ExpenseController {
             if (!ids.length) return res.status(400).json({ error: 'ids array required' });
             if (ids.length > MAX_BULK) return res.status(400).json({ error: `Cannot delete more than ${MAX_BULK} records at once` });
             const deleted = await this.softDelete(ids, req.user?.id);
+            if (deleted.locked) return lockedResponse(res, deleted.locked);
             res.json({ success: true, deleted });
         } catch (err) {
             console.error('Expenses bulkDelete error:', err);
@@ -491,6 +524,8 @@ class ExpenseController {
 
     async restore(req, res) {
         try {
+            const [[gone]] = await pool.query('SELECT * FROM expenses WHERE id = ? AND deleted_at IS NOT NULL', [req.params.id]);
+            if (gone && isLocked(gone)) return lockedResponse(res, gone);
             const [result] = await pool.query(
                 'UPDATE expenses SET deleted_at = NULL, deleted_by = NULL WHERE id = ? AND deleted_at IS NOT NULL',
                 [req.params.id]
