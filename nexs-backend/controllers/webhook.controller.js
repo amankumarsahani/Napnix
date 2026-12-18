@@ -15,6 +15,7 @@ const { pool } = require('../config/database');
 const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const axios = require('axios');
+const whatsappHub = require('../services/whatsappHub');
 const { ADMIN_SLUG, saveAdminMetaLead } = require('../services/metaLeadToAdmin');
 const billingGateway = require('../services/billing/gateway');
 
@@ -702,8 +703,8 @@ class WebhookController {
      * WhatsApp Cloud API (Meta) — inbound message delivery.
      * One Meta App hosts every tenant's WhatsApp Business number, so this is the
      * single central receiver. It resolves phone_number_id -> tenant via
-     * whatsapp_phone_registry, then forwards each message to that tenant's own
-     * nexcrm-backend /api/whatsapp/incoming so it lands in the tenant's own DB.
+     * whatsapp_phone_registry, then forwards messages AND delivery statuses to that
+     * tenant's nexcrm-backend /api/whatsapp/incoming (see services/whatsappHub.js).
      * Meta requires a fast 200 regardless of downstream outcome or it retries
      * aggressively, so we ack immediately and process after.
      */
@@ -733,55 +734,9 @@ class WebhookController {
             }
 
             const payload = JSON.parse(rawBody.toString('utf8'));
-
-            for (const entry of payload.entry || []) {
-                for (const change of entry.changes || []) {
-                    const value = change.value || {};
-                    const phoneNumberId = value.metadata?.phone_number_id;
-                    const messages = value.messages || [];
-                    if (!phoneNumberId || !messages.length) continue;
-
-                    const [regRows] = await pool.query(
-                        `SELECT tenant_api_url FROM whatsapp_phone_registry WHERE meta_phone_id = ?`,
-                        [phoneNumberId]
-                    );
-                    if (!regRows.length) {
-                        console.warn(`[Webhook] WhatsApp Meta: no tenant registered for phone_number_id ${phoneNumberId}`);
-                        continue;
-                    }
-                    const tenantApiUrl = regRows[0].tenant_api_url;
-
-                    const contactNameByWaId = {};
-                    for (const c of value.contacts || []) {
-                        contactNameByWaId[c.wa_id] = c.profile?.name || null;
-                    }
-
-                    for (const msg of messages) {
-                        const text = msg.text?.body
-                            || msg.button?.text
-                            || msg.interactive?.button_reply?.title
-                            || msg.interactive?.list_reply?.title
-                            || '';
-                        const mediaType = msg.type && msg.type !== 'text' ? msg.type : 'text';
-
-                        try {
-                            await axios.post(`${tenantApiUrl}/api/whatsapp/incoming`, {
-                                metaPhoneId: phoneNumberId,
-                                from: msg.from,
-                                fromName: contactNameByWaId[msg.from] || null,
-                                text,
-                                mediaType,
-                                messageId: msg.id,
-                                timestamp: Number(msg.timestamp) || Math.floor(Date.now() / 1000)
-                            }, {
-                                timeout: 10000,
-                                headers: { 'X-Internal-Key': process.env.INTERNAL_OAUTH_KEY }
-                            });
-                        } catch (err) {
-                            console.error(`[Webhook] Failed to forward WhatsApp message to tenant ${tenantApiUrl}:`, err.message);
-                        }
-                    }
-                }
+            const result = await whatsappHub.forwardPayload(payload);
+            if (result.failed || result.unrouted) {
+                console.warn('[Webhook] WhatsApp Meta forward result:', result);
             }
         } catch (error) {
             console.error('[Webhook] WhatsApp Meta processing error:', error);
