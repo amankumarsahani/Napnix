@@ -88,6 +88,12 @@ async function deliver(url, body, deps) {
             await deps.post(url, body);
             return true;
         } catch (err) {
+            const status = err.response?.status;
+            // A 4xx (bad internal key, malformed body) will not improve on retry.
+            if (status && status < 500) {
+                deps.log.error(`[WhatsAppHub] ${url} rejected the payload (${status}): ${err.message}`);
+                return false;
+            }
             if (attempt >= RETRY_DELAYS_MS.length) {
                 deps.log.error(`[WhatsAppHub] gave up forwarding to ${url} after ${attempt + 1} attempts: ${err.message}`);
                 return false;
@@ -103,7 +109,14 @@ async function deliver(url, body, deps) {
 async function forwardPayload(payload, deps = defaultDeps) {
     const result = { delivered: 0, unrouted: 0, failed: 0 };
     await Promise.all(buildEnvelopes(payload).map(async ({ phoneNumberId, body }) => {
-        const tenantApiUrl = await deps.lookupTenant(phoneNumberId);
+        let tenantApiUrl;
+        try {
+            tenantApiUrl = await deps.lookupTenant(phoneNumberId);
+        } catch (err) {
+            deps.log.error(`[WhatsAppHub] registry lookup failed for ${phoneNumberId}: ${err.message}`);
+            result.failed += 1;
+            return;
+        }
         if (!tenantApiUrl) {
             deps.log.warn(`[WhatsAppHub] no tenant registered for phone_number_id ${phoneNumberId}`);
             result.unrouted += 1;

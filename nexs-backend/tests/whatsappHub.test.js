@@ -112,3 +112,22 @@ test('unregistered number is counted, not posted', async () => {
     assert.ok(posts.every((p) => p.url.startsWith('https://a.test')));
     assert.deepEqual(result, { delivered: 2, unrouted: 1, failed: 0 });
 });
+
+test('a 4xx from the tenant is not retried', async () => {
+    const { posts, deps } = fakeDeps();
+    deps.post = async (url, body) => {
+        posts.push({ url, body });
+        if (url.startsWith('https://b.test')) throw Object.assign(new Error('forbidden'), { response: { status: 403 } });
+    };
+    const result = await forwardPayload(payload, deps);
+    assert.equal(posts.filter((p) => p.url.startsWith('https://b.test')).length, 1);
+    assert.deepEqual(result, { delivered: 2, unrouted: 0, failed: 1 });
+});
+
+test('a registry lookup error fails only that envelope', async () => {
+    const { deps } = fakeDeps();
+    const lookup = deps.lookupTenant;
+    deps.lookupTenant = async (id) => { if (id === 'PN_B') throw new Error('db down'); return lookup(id); };
+    const result = await forwardPayload(payload, deps);
+    assert.deepEqual(result, { delivered: 2, unrouted: 0, failed: 1 });
+});
